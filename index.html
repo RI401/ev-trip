@@ -584,7 +584,7 @@ const OBDPARSE = (() => {
 // ======================= APP (browser only) =======================
 (() => {
   const E = ENGINE, $ = (id) => document.getElementById(id);
-  const VERSION = 'v2.2';
+  const VERSION = 'v2.3';
   const KEY_STATE = 'evtrip.state.v2', KEY_LOG = 'evtrip.log.v1';
   $('ver').textContent = VERSION;
 
@@ -785,7 +785,15 @@ const OBDPARSE = (() => {
       const e = segEff(i);
       lines.push([p.t, p.dir === 'back' ? 'return' : 'outbound', p.mile, p.soc, p.event, p.stop, p.src, p.lat, p.lon, p.packF, p.speedSet, e ? e.toFixed(3) : ''].map(q).join(','));
     });
-    const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' });
+    const csv = lines.join('\r\n') + '\r\n', fname = `ev-trip-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    if (window.EVCap) { // Android app: save to the app's cache and open the share sheet (Drive, email, Files…)
+      const C = window.EVCap;
+      C.Filesystem.writeFile({ path: fname, data: csv, directory: C.Directory.Cache, encoding: C.Encoding.UTF8 })
+        .then((r) => C.Share.share({ title: 'EV trip log', url: r.uri, dialogTitle: 'Save or send the trip log' }))
+        .catch((e) => msg('Export failed: ' + errText(e), 'bad'));
+      return;
+    }
+    const blob = new Blob([csv], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `ev-trip-log-${new Date().toISOString().slice(0, 10)}.csv`;
@@ -817,7 +825,32 @@ const OBDPARSE = (() => {
 
   // ---------- GPS ----------
   let watchId = null, lastFix = null, replanTimer = null, wakeLock = null;
+  // Android app: GPS keeps running with the screen off or in another app (a "tracking" notification shows while on).
+  async function startGpsNative() {
+    const C = window.EVCap;
+    try { await C.LocalNotifications.requestPermissions(); } catch (e) { /* the notice is optional; tracking still works */ }
+    watchId = 'native';
+    replanTimer = setInterval(replan, 20000);
+    $('btnGps').textContent = 'Stop GPS';
+    $('sGps').textContent = 'waiting for fix…';
+    try {
+      const id = await C.BackgroundGeolocation.addWatcher({
+        backgroundTitle: 'EV Trip is tracking your trip',
+        backgroundMessage: 'Location is used to update the charging plan. Tap Stop GPS in the app to end.',
+        requestPermissions: true, stale: false, distanceFilter: 30,
+      }, (loc, err) => {
+        if (err) {
+          $('sGps').textContent = err.code === 'NOT_AUTHORIZED' ? 'Location permission is off. Allow it in Android Settings → Apps → EV Trip.' : 'GPS error: ' + err.message;
+          return;
+        }
+        if (!loc) return;
+        onFix({ coords: { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, speed: loc.speed }, timestamp: loc.time || Date.now() });
+      });
+      if (watchId === 'native') watchId = id; else C.BackgroundGeolocation.removeWatcher({ id }); // stopped while starting
+    } catch (e) { $('sGps').textContent = 'GPS error: ' + errText(e); }
+  }
   function startGps() {
+    if (window.EVCap) { startGpsNative(); return; }
     if (!('geolocation' in navigator)) { msg('This browser has no GPS access.', 'bad'); return; }
     watchId = navigator.geolocation.watchPosition(onFix, (err) => { $('sGps').textContent = 'GPS error: ' + err.message; },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
@@ -827,7 +860,8 @@ const OBDPARSE = (() => {
     if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then((w) => (wakeLock = w)).catch(() => {});
   }
   function stopGps() {
-    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    if (window.EVCap) { if (watchId && watchId !== 'native') window.EVCap.BackgroundGeolocation.removeWatcher({ id: watchId }).catch(() => {}); }
+    else if (watchId != null) navigator.geolocation.clearWatch(watchId);
     clearInterval(replanTimer);
     watchId = null; replanTimer = null;
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
@@ -905,6 +939,14 @@ const OBDPARSE = (() => {
     out.name = (e && e.name) || 'Error'; out.step = stepName; out.orig = e;
     return out;
   }
+  function makeStep(onRaw) {
+    return async (name, fn, ms = 10000) => {
+      onRaw('step: ' + name);
+      let to;
+      const limit = new Promise((_, rej) => { to = setTimeout(() => rej(Object.assign(new Error('no answer after ' + ms / 1000 + ' s'), { name: 'TimeoutError' })), ms); });
+      try { return await Promise.race([fn(), limit]); } catch (e) { throw tagError(e, name); } finally { clearTimeout(to); }
+    };
+  }
   class ElmBle {
     constructor(onRaw) { this.onRaw = onRaw; this.buf = ''; this.waiter = null; this.chain = Promise.resolve(); }
     // mode 'all': list every nearby device. mode 'filtered': list only devices advertising a known
@@ -912,12 +954,7 @@ const OBDPARSE = (() => {
     async connect(mode = 'all') {
       // Each step is tagged so an error says where it failed (some browsers reject with a bare number).
       // Each step also has a time limit, so a browser that never answers shows an error instead of silence.
-      const step = async (name, fn, ms = 10000) => {
-        this.onRaw('step: ' + name);
-        let to;
-        const limit = new Promise((_, rej) => { to = setTimeout(() => rej(Object.assign(new Error('no answer after ' + ms / 1000 + ' s'), { name: 'TimeoutError' })), ms); });
-        try { return await Promise.race([fn(), limit]); } catch (e) { throw tagError(e, name); } finally { clearTimeout(to); }
-      };
+      const step = makeStep(this.onRaw);
       const opts = mode === 'all'
         ? { acceptAllDevices: true, optionalServices: BLE_SERVICES }
         : { filters: [...BLE_SERVICES.map((s) => ({ services: [s] })), ...BLE_NAME_PREFIXES.map((p) => ({ namePrefix: p }))], optionalServices: BLE_SERVICES };
@@ -975,9 +1012,7 @@ const OBDPARSE = (() => {
         });
         const bytes = new TextEncoder().encode(cmd + '\r');
         for (let i = 0; i < bytes.length; i += 20) {
-          const chunk = bytes.slice(i, i + 20);
-          if (hasProp(this.tx, 'writeWithoutResponse') && typeof this.tx.writeValueWithoutResponse === 'function') await this.tx.writeValueWithoutResponse(chunk);
-          else await this.tx.writeValue(chunk);
+          await this.writeChunk(bytes.slice(i, i + 20));
         }
         await done;
         const text = this.buf.split('>')[0].trim();
@@ -988,7 +1023,49 @@ const OBDPARSE = (() => {
       this.chain = p.catch(() => {});
       return p;
     }
+    async writeChunk(chunk) {
+      if (hasProp(this.tx, 'writeWithoutResponse') && typeof this.tx.writeValueWithoutResponse === 'function') await this.tx.writeValueWithoutResponse(chunk);
+      else await this.tx.writeValue(chunk);
+    }
     disconnect() { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); }
+  }
+
+  // Android app: the same ELM327 conversation over the native Bluetooth LE plugin (window.EVCap.BleClient).
+  // Native Android lists a dongle's channels reliably, so no named-channel guessing is needed unless flags are missing.
+  class ElmCap extends ElmBle {
+    async connect(mode = 'all') {
+      const B = window.EVCap.BleClient, step = makeStep(this.onRaw);
+      await step('start Bluetooth', () => B.initialize());
+      try { if (!(await B.isEnabled())) await step('turn Bluetooth on', () => B.requestEnable(), 30000); } catch (e) { this.onRaw('Bluetooth enable: ' + errText(e)); }
+      const opts = mode === 'all' ? { optionalServices: BLE_SERVICES } : { namePrefix: 'VEEPEAK', optionalServices: BLE_SERVICES };
+      this.dev = await step('open device list', () => B.requestDevice(opts), 60000);
+      this.onStatus && this.onStatus(`Picked "${this.dev.name || 'unnamed device'}". Connecting…`);
+      await step('connect to dongle', () => B.connect(this.dev.deviceId, () => this.onDisconnect && this.onDisconnect()), 15000);
+      const services = await step('read services', () => B.getServices(this.dev.deviceId));
+      this.onRaw('services: ' + services.map((sv) => `${short(sv.uuid)}{${sv.characteristics.map((c) => `${short(c.uuid)}[${propList(c)}]`).join(' ')}}`).join(' '));
+      let svc = null, svcId = null;
+      for (const u of BLE_SERVICES) { svc = services.find((sv) => sameUuid(sv.uuid, u)); if (svc) { svcId = u; break; } }
+      if (!svc) throw new Error(`Connected to "${this.dev.name || 'device'}", but it has none of the OBD data services this app knows.`);
+      const known = KNOWN_CHARS[svcId] || {};
+      let rx = svc.characteristics.find((c) => hasProp(c, 'notify') || hasProp(c, 'indicate'));
+      let tx = svc.characteristics.find((c) => hasProp(c, 'writeWithoutResponse') || hasProp(c, 'write'));
+      if (!rx && known.rx) rx = svc.characteristics.find((c) => sameUuid(c.uuid, known.rx)) || { uuid: known.rx, properties: {} };
+      if (!tx && known.tx) tx = svc.characteristics.find((c) => sameUuid(c.uuid, known.tx)) || { uuid: known.tx, properties: {} };
+      if (!rx || !tx) throw new Error('The dongle has no usable send/receive channel on this service.');
+      this.svcU = svc.uuid; this.rxU = rx.uuid; this.txU = tx.uuid; this.txNoResp = hasProp(tx, 'writeWithoutResponse') && !hasProp(tx, 'write');
+      this.onRaw(`using service ${short(svc.uuid)}, receive ${short(rx.uuid)}, send ${short(tx.uuid)}${this.txNoResp ? ' (no-response writes)' : ''}`);
+      this.onStatus && this.onStatus('Connected. Setting up the dongle…');
+      await step('start receiving', () => B.startNotifications(this.dev.deviceId, this.svcU, this.rxU, (dv) => {
+        this.buf += new TextDecoder().decode(dv);
+        if (this.buf.includes('>') && this.waiter) { const w = this.waiter; this.waiter = null; w(); }
+      }));
+    }
+    async writeChunk(chunk) {
+      const B = window.EVCap.BleClient, dv = new DataView(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength));
+      if (this.txNoResp) await B.writeWithoutResponse(this.dev.deviceId, this.svcU, this.txU, dv);
+      else await B.write(this.dev.deviceId, this.svcU, this.txU, dv);
+    }
+    disconnect() { if (this.dev) window.EVCap.BleClient.disconnect(this.dev.deviceId).catch(() => {}); }
   }
 
   let elm = null, obdTimer = null, obd = {};
@@ -1026,12 +1103,13 @@ const OBDPARSE = (() => {
   function obdConnect(mode) {
     // Check support at tap time (some browsers add Bluetooth support after the page loads),
     // and call requestDevice right away, inside the tap, or the browser refuses to show the list.
-    if (!navigator.bluetooth || !navigator.bluetooth.requestDevice) {
+    const native = !!window.EVCap;
+    if (!native && (!navigator.bluetooth || !navigator.bluetooth.requestDevice)) {
       obdStatus('This browser has no Bluetooth access. On iPhone, open this page in the Bluefy app, not Safari or the home-screen icon.', 'bad');
       return;
     }
     if (elm) obdStop();
-    elm = new ElmBle(obdRaw);
+    elm = native ? new ElmCap(obdRaw) : new ElmBle(obdRaw);
     elm.onStatus = (t) => obdStatus(t);
     elm.onDisconnect = () => { obdStop(); obdStatus('Dongle disconnected.', 'warn'); };
     $('btnObd').disabled = true; $('btnObd2').disabled = true;
@@ -1202,8 +1280,10 @@ const OBDPARSE = (() => {
   // Do not disable the Connect button from a load-time check: some iPhone BLE browsers (Bluefy)
   // add navigator.bluetooth after the page script runs. The tap handler checks again.
   function showBtSupport() {
-    const hasBt = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
-    $('obdSupport').innerHTML = hasBt
+    const hasBt = !!window.EVCap || !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+    $('obdSupport').innerHTML = window.EVCap
+      ? 'Android app: Bluetooth is built in. Switch the car on and fully close Car Scanner first: the dongle accepts only one connection at a time.'
+      : hasBt
       ? 'Bluetooth is available. Switch the car on and fully close Car Scanner first: the dongle accepts only one connection at a time.'
       : '<span class="warn">No Bluetooth access in this browser yet. On iPhone, open this page in the free <b>Bluefy – Web BLE Browser</b> app (not Safari or the home-screen icon). On Android, use Chrome. Wi-Fi dongles cannot work from a web page.</span>';
     return hasBt;
@@ -1217,7 +1297,16 @@ const OBDPARSE = (() => {
   renderChargers();
   renderHistory();
   replan();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (window.EVCap) {
+    // Android app: open map links outside the app (Google Maps), instead of a new window inside it.
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest && e.target.closest('a[target=_blank]');
+      if (!a || !/^https?:/.test(a.href)) return;
+      e.preventDefault();
+      window.location.href = a.href; // Capacitor hands non-app URLs to Android, which opens Google Maps or the browser
+    });
+    $('ver').textContent = VERSION + ' · Android app';
+  } else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
 </body>

@@ -12,6 +12,20 @@ A live charging planner for a winter drive in a 2022 Ioniq 5 RWD Long Range on I
 - Return trip: the **Back to Wausau** switch reverses the route and chargers.
 - Exact start and destination addresses are typed into the app and saved only on the phone (localStorage). They are never in this repo.
 
+## Android app
+`android-app/` wraps the same `index.html` in a Capacitor Android app (package `io.github.ri401.evtrip`). The Android app adds:
+- native Bluetooth LE for the OBD dongle,
+- GPS that keeps tracking with the screen off (while tracking, a notification shows),
+- CSV export through the Android share sheet.
+
+Build on Linux with the JDK 21, Node and Android SDK 36 in `~/android-build`:
+```
+export JAVA_HOME=~/android-build/jdk ANDROID_HOME=~/android-build/sdk PATH=~/android-build/node/bin:$PATH
+cd android-app && npm install && npm run sync && cd android && ./gradlew assembleDebug
+# → android/app/build/outputs/apk/debug/app-debug.apk
+```
+`npm run sync` copies the current root `index.html` into the app, so rebuild after every web change. `test/android-sim.test.js` checks the Android code paths with simulated plugins.
+
 ## Model assumptions to check
 - **Charge curve:** the 12 kW values are spaced evenly over 0–100% SOC (about 9.1% apart).
 - **Cold derate:** the 7 values are spaced evenly over −10…25 °C (about 5.8 °C apart).

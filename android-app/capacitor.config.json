@@ -1,0 +1,19 @@
+{
+  "appId": "io.github.ri401.evtrip",
+  "appName": "EV Trip",
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "plugins": {
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "Looking for the OBD dongle…",
+        "cancel": "Cancel",
+        "availableDevices": "Pick your dongle (VEEPEAK)",
+        "noDeviceFound": "No dongle found. Is the car on and Car Scanner closed?"
+      }
+    }
+  }
+}
