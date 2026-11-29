@@ -165,18 +165,18 @@ test('efficiency from last two points, with guards', () => {
 });
 
 console.log('Return trip and door-to-door ends');
-const all4 = { madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: false };
+const all4 = { plover_kwik: true, madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: false };
 test('outbound geometry with no extras matches the plain route', () => {
   const g = E.tripGeometry({ dir: 'out' });
   assert.strictEqual(g.total, 328);
-  assert.deepStrictEqual(Array.from(g.stops.map((s) => s.mile)), [137, 170, 228, 228]);
+  assert.deepStrictEqual(Array.from(g.stops.map((s) => s.mile)), [40, 137, 170, 228, 228]);
   near(g.toTrip(170), 170, 0);
 });
-test('return geometry mirrors stops: Rochelle 100, Janesville 158, Madison 191', () => {
+test('return geometry mirrors stops: Rochelle 100, Janesville 158, Madison 191, Plover 288', () => {
   const g = E.tripGeometry({ dir: 'back' });
   assert.strictEqual(g.from, 'Metamora'); assert.strictEqual(g.to, 'Wausau');
   const m = Object.fromEntries(g.stops.map((s) => [s.id, s.mile]));
-  near(m.rochelle_pilot, 100, 0); near(m.janesville, 158, 0); near(m.madison, 191, 0);
+  near(m.rochelle_pilot, 100, 0); near(m.janesville, 158, 0); near(m.madison, 191, 0); near(m.plover_kwik, 288, 0);
   assert.ok(g.stops.every((s, i) => i === 0 || s.mile >= g.stops[i - 1].mile), 'stops in trip order');
 });
 test('extras: outbound adds Wausau extra at the start and Metamora extra at the end', () => {
@@ -232,6 +232,14 @@ test('efficiency is not computed across a direction change', () => {
   assert.ok(!E.effFromLastTwo([{ mile: 300, soc: 30, dir: 'out' }, { mile: 320, soc: 20, dir: 'back' }]).ok);
 });
 
+test('80% cap: return home is feasible in bad winter only because of Plover', () => {
+  const g = E.tripGeometry({ dir: 'back', wausauExtra: 5, metamoraExtra: 1.5 });
+  const args = { mile: 0, soc: 100, packC: 5, eff70: 2.35, speed: 70, total: g.total, stops: g.stops, maxTarget: 80 };
+  const withP = E.optimize({ ...args, enabled: all4 });
+  const noP = E.optimize({ ...args, enabled: { ...all4, plover_kwik: false } });
+  assert.ok(withP.feasible && !noP.feasible);
+  assert.ok(withP.best.legs.some((L) => L.stop.id === 'plover_kwik'));
+});
 test('max charge cap is respected', () => {
   const g = E.tripGeometry({ dir: 'back' });
   const r = E.planWithFallback({ mile: 0, soc: 100, packC: 25, eff70: 3.0, speed: 70, enabled: all4, total: g.total, stops: g.stops, maxTarget: 80 });

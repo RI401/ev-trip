@@ -245,9 +245,12 @@ const ENGINE = (() => {
   ];
 
   const STOPS = [
+    // Plover: DOE AFDC station 457042 (4 × 400 kW CCS/NACS, NEVI-funded, opened 2026-04). Mile from snapping its coordinates.
+    { id: 'plover_kwik', name: 'Plover Kwik Trip #202', mile: 40, capKw: 400, overheadMin: 4 },
     { id: 'madison', name: 'Madison EA (Walmart)', mile: 137, capKw: 150, overheadMin: 4 },
     { id: 'janesville', name: 'Janesville IONNA', mile: 170, capKw: 400, overheadMin: 4 },
-    { id: 'rochelle_pilot', name: 'Rochelle Pilot (EVgo/GM)', mile: 228, capKw: 350, overheadMin: 4, unverified: true },
+    // Rochelle Pilot: DOE AFDC lists EVgo 4 × 350 kW CCS, operational, last confirmed 2026-11-28.
+    { id: 'rochelle_pilot', name: 'Rochelle Pilot (EVgo)', mile: 228, capKw: 350, overheadMin: 4 },
     { id: 'rochelle_tesla', name: 'Rochelle Tesla SC', mile: 228, capKw: 100, overheadMin: 7, needsAdapter: true },
   ];
 
@@ -581,18 +584,21 @@ const OBDPARSE = (() => {
 // ======================= APP (browser only) =======================
 (() => {
   const E = ENGINE, $ = (id) => document.getElementById(id);
-  const VERSION = 'v2.1';
+  const VERSION = 'v2.2';
   const KEY_STATE = 'evtrip.state.v2', KEY_LOG = 'evtrip.log.v1';
   $('ver').textContent = VERSION;
 
   // ---------- chargers (display data; nothing here is live status) ----------
   const CHARGER_INFO = [
+    { id: 'plover_kwik', name: 'Plover Kwik Trip #202 (Kwik Charge)', addr: '5339 Harding Ave, Plover WI', mile: 40,
+      detail: '4 × 400 kW, CCS and NACS, open 24 hours. Federally funded (NEVI), opened April 2026.',
+      price: '$0.52/kWh per the US DOE station database (last confirmed Apr 14, 2026). Check at the charger.' },
     { id: 'janesville', name: 'Janesville IONNA', addr: '2081 Morse St, Janesville WI', mile: 170,
       detail: '10 CCS / 6 NACS, 400 kW', price: 'about $0.33/kWh (from earlier notes; check at the charger)' },
     { id: 'madison', name: 'Madison Electrify America (Walmart)', addr: '4198 Nakoosa Trl, Madison WI', mile: 137,
       detail: '4 × 150 kW CCS', price: 'not verified' },
     { id: 'rochelle_pilot', name: 'Rochelle Pilot #1181', addr: '1201 E IL-38, Rochelle IL (I-39 exit 99)', mile: 228,
-      detail: '4 EV chargers, 350 kW EVgo / GM Energy', price: 'not verified', unverified: 'Status and price UNVERIFIED' },
+      detail: '4 × 350 kW CCS, EVgo. Listed as operational, open 24 hours, in the US DOE station database (last confirmed Nov 28, 2026). DOE gives the street as "1201 West IL Route 38", but its map pin is on the east side at I-39, so the Navigate button uses the pin.', price: 'not verified', unverified: 'Price UNVERIFIED' },
     { id: 'rochelle_tesla', name: 'Rochelle Tesla Supercharger', addr: '330 S 7th St, Rochelle IL', mile: 228,
       detail: 'About 100 kW effective for this 800 V car. Needs a NACS adapter.', price: 'not verified' },
     { id: 'morton', name: 'Morton IONNA', addr: '1801 N Morton Ave, Morton IL', mile: null,
@@ -605,7 +611,7 @@ const OBDPARSE = (() => {
   const defaults = {
     soc: 100, socSrc: 'manual', speed: 70, effMode: 'central', measuredEff70: null,
     packF: 41, packSrc: 'estimate', milesLeftOverride: null, manualMile: 0, gpsMile: null, gpsOff: null,
-    working: { madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: true }, adapter: false,
+    working: { plover_kwik: true, madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: true }, adapter: false,
     maxTarget: 100, dir: 'out', wAddr: '', wExtra: 0, mAddr: '', mExtra: 0, manualTrip: null, gpsTrip: null,
   };
   let S = { ...defaults, ...safeJSON(localStorage.getItem(KEY_STATE), {}) };
@@ -632,8 +638,9 @@ const OBDPARSE = (() => {
     if (S.gpsTrip != null) return { mile: Math.min(g.total, S.gpsTrip), src: 'GPS' };
     return { mile: Math.max(0, Math.min(g.total, S.manualTrip || 0)), src: 'manual' };
   }
-  const STOP_ADDR = { madison: '4198 Nakoosa Trl, Madison, WI', janesville: '2081 Morse St, Janesville, WI',
-    rochelle_pilot: '1201 E IL-38, Rochelle, IL', rochelle_tesla: '330 S 7th St, Rochelle, IL' };
+  // Plover and Rochelle Pilot use DOE map coordinates (exact pins); the others use street addresses.
+  const STOP_ADDR = { plover_kwik: '44.4279,-89.5152', madison: '4198 Nakoosa Trl, Madison, WI', janesville: '2081 Morse St, Janesville, WI',
+    rochelle_pilot: '41.9355,-89.0175', rochelle_tesla: '330 S 7th St, Rochelle, IL' };
   const endAddr = (which) => (which === 'Wausau' ? S.wAddr : S.mAddr) || `${which}, ${which === 'Wausau' ? 'WI' : 'IL'}`;
   const mapsTo = (dest) => `https://maps.apple.com/?daddr=${encodeURIComponent(dest)}&dirflg=d`;
   function eff70() {

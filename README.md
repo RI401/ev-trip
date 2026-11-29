@@ -18,8 +18,12 @@ A live charging planner for a winter drive in a 2022 Ioniq 5 RWD Long Range on I
 - **Pack temperature:** every stop starts at the pack temp you enter, so heat from an earlier stop is not carried over.
 - **Route:** the points between the anchor miles (32, 105, 137, 170, 228, 328) are approximate coordinates, used only for GPS snapping. The last leg into Metamora, from I-39 via Benson and Roanoke, is an assumed route.
 
-## Unverified
-- Rochelle Pilot (EVgo/GM) status and price.
-- The Peoria-area EA site.
-- All prices except Janesville (about $0.33/kWh, from earlier notes).
-- OBD PIDs. They come from the community OVMS v3 `vehicle_hyundai_ioniq5` code and have not been checked on this car. The speed PID is marked "??" even in OVMS.
+## Charger verification
+- **Checked in the US DOE station database (AFDC) on 2026-11-29:**
+  - Plover Kwik Trip #202 (4 × 400 kW, $0.52/kWh, last confirmed 2026-04-14).
+  - Rochelle Pilot / EVgo (4 × 350 kW, last confirmed 2026-11-28).
+- **Unverified:**
+  - Rochelle Pilot price, and all prices except Janesville (about $0.33/kWh, from earlier notes) and Plover.
+  - The Peoria-area EA site.
+  - Status of Janesville, Madison and Morton. The DOE lookup hit its rate limit before checking them.
+- **OBD PIDs** come from the community OVMS v3 `vehicle_hyundai_ioniq5` code. A first live read on this car gave plausible values: display SOC 80%, BMS SOC 78.5%, 764.6 V, pack 3–4 °C, SOH 93.8%. The speed PID is still unconfirmed while driving.

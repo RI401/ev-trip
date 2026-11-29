@@ -45,7 +45,7 @@ test('addresses stay in localStorage and feed the Maps links', () => {
 });
 test('next-charger Navigate button points at the first planned stop', () => {
   const first = $('plan').querySelector('.stop b').textContent;
-  const addr = { Rochelle: '1201%20E%20IL-38', Janesville: '2081%20Morse%20St', Madison: '4198%20Nakoosa' }[first.split(' ')[0]];
+  const addr = { Rochelle: '41.9355%2C-89.0175', Janesville: '2081%20Morse%20St', Madison: '4198%20Nakoosa', Plover: '44.4279%2C-89.5152' }[first.split(' ')[0]];
   assert.ok(addr, first);
   assert.ok($('navRow').innerHTML.includes('daddr=' + addr), $('navRow').innerHTML);
 });
