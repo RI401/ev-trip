@@ -115,7 +115,7 @@
       <button id="btnLeftClear">Clear</button></div>
     <div class="muted">Use the override when GPS is wrong or off. It stays in effect until you clear it.</div>
     <h2 style="margin-top:12px">Exact start and destination</h2>
-    <div class="muted">Saved on this phone only. Never put in the app's public code. Only sent to Apple Maps when you tap a Maps button.</div>
+    <div class="muted">Saved on this phone only. Never put in the app's public code. Only sent to Apple Maps (iPhone) or Google Maps (Android) when you tap a Maps button.</div>
     <div class="row"><label class="muted" style="width:100%">Wausau-end address
       <input id="inWAddr" type="text" autocomplete="street-address" placeholder="street, city" style="width:100%"></label></div>
     <div class="row"><label class="muted">Extra miles to/from I-39</label>
@@ -126,7 +126,7 @@
     <div class="row"><label class="muted">Extra miles past route end</label>
       <input id="inMExtra" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0">
       <a id="lnkMMiles" class="btnlink" target="_blank" rel="noopener">Check miles in Maps</a></div>
-    <div class="muted">The Maps button shows driving directions between your address and the end of the app's route. Type the distance Maps shows into the extra-miles box.</div>
+    <div class="muted">The Maps button shows driving directions between your address and the end of the app's route (needs internet). Type the distance Maps shows into the extra-miles box.</div>
     <h2 style="margin-top:12px">Chargers working?</h2>
     <div id="chargerChecks"></div>
     <div class="row"><label><input type="checkbox" id="inAdapter"> NACS adapter on board (needed for Tesla)</label></div>
@@ -642,7 +642,12 @@ const OBDPARSE = (() => {
   const STOP_ADDR = { plover_kwik: '44.4279,-89.5152', madison: '4198 Nakoosa Trl, Madison, WI', janesville: '2081 Morse St, Janesville, WI',
     rochelle_pilot: '41.9355,-89.0175', rochelle_tesla: '330 S 7th St, Rochelle, IL' };
   const endAddr = (which) => (which === 'Wausau' ? S.wAddr : S.mAddr) || `${which}, ${which === 'Wausau' ? 'WI' : 'IL'}`;
-  const mapsTo = (dest) => `https://maps.apple.com/?daddr=${encodeURIComponent(dest)}&dirflg=d`;
+  // Android opens Google Maps; iPhone (and everything else) opens Apple Maps.
+  const IS_ANDROID = /Android/i.test(navigator.userAgent);
+  const mapsDir = (from, to) => IS_ANDROID
+    ? `https://www.google.com/maps/dir/?api=1${from ? '&origin=' + encodeURIComponent(from) : ''}&destination=${encodeURIComponent(to)}&travelmode=driving`
+    : `https://maps.apple.com/?${from ? 'saddr=' + encodeURIComponent(from) + '&' : ''}daddr=${encodeURIComponent(to)}&dirflg=d`;
+  const mapsTo = (dest) => mapsDir(null, dest);
   function eff70() {
     if (S.effMode === 'measured' && S.measuredEff70) return S.measuredEff70;
     return E.EFF_70[S.effMode] || E.EFF_70.central;
@@ -794,7 +799,7 @@ const OBDPARSE = (() => {
       `<div class="row"><label><input type="checkbox" data-stop="${s.id}" ${S.working[s.id] !== false ? 'checked' : ''}> ${esc(s.name)} (mile ${s.mile})</label>${s.unverified ? '<span class="tag">UNVERIFIED</span>' : ''}</div>`).join('');
     $('chargerList').innerHTML = CHARGER_INFO.map((c) => `<div class="stop"><b>${esc(c.name)}</b>${c.unverified ? `<span class="tag">${esc(c.unverified)}</span>` : ''}<br>
       ${esc(c.addr)}${c.mile != null ? ` · mile ${c.mile}` : ''}<br>${esc(c.detail)}<br><span class="muted">Price: ${esc(c.price)}</span><br>
-      <a style="color:var(--accent)" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.addr)}" target="_blank" rel="noopener">Open in Maps</a></div>`).join('');
+      <a style="color:var(--accent)" href="${mapsTo(STOP_ADDR[c.id] || c.addr)}" target="_blank" rel="noopener">Navigate in Maps</a></div>`).join('');
   }
 
   function nearestStop(mile) {
@@ -1110,8 +1115,8 @@ const OBDPARSE = (() => {
   // Route end points, so Maps measures the distance between your address and where the app's route starts/ends.
   function updateMilesLinks() {
     const w = E.ROUTE[0], m = E.ROUTE[E.ROUTE.length - 1];
-    $('lnkWMiles').href = `https://maps.apple.com/?saddr=${encodeURIComponent(S.wAddr || 'Wausau, WI')}&daddr=${w[0]},${w[1]}&dirflg=d`;
-    $('lnkMMiles').href = `https://maps.apple.com/?saddr=${m[0]},${m[1]}&daddr=${encodeURIComponent(S.mAddr || 'Metamora, IL')}&dirflg=d`;
+    $('lnkWMiles').href = mapsDir(S.wAddr || 'Wausau, WI', `${w[0]},${w[1]}`);
+    $('lnkMMiles').href = mapsDir(`${m[0]},${m[1]}`, S.mAddr || 'Metamora, IL');
   }
   updateMilesLinks();
   for (const [id, key] of [['inWAddr', 'wAddr'], ['inMAddr', 'mAddr']])

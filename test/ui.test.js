@@ -63,5 +63,17 @@ test('switching back to outbound restores the outbound title and plan', () => {
   assert.match($('plan').textContent, /Arrive Metamora with/);
   assert.match($('checkpoints').textContent, /^Stevens Point/);
 });
+test('Android gets Google Maps links', () => {
+  const d2 = new JSDOM(html, { url: 'https://example.test/ev-trip/', runScripts: 'dangerously', pretendToBeVisual: true,
+    beforeParse(win) { Object.defineProperty(win.navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36' }); } });
+  const g = (id) => d2.window.document.getElementById(id);
+  assert.match(g('navRow').innerHTML, /google\.com\/maps\/dir\/\?api=1&amp;destination=/);
+  assert.match(g('lnkWMiles').href, /google\.com\/maps\/dir\/\?api=1&origin=/);
+  assert.match(g('chargerList').innerHTML, /google\.com\/maps\/dir/);
+  d2.window.close();
+});
+test('iPhone gets Apple Maps links', () => {
+  assert.match($('navRow').innerHTML, /maps\.apple\.com/);
+});
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
