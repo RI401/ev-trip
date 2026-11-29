@@ -99,6 +99,8 @@
     <div class="row"><label class="muted">Speed</label>
       <select id="inSpeed"><option>55</option><option>60</option><option>65</option><option selected>70</option><option>75</option></select>
       <span class="muted">mph</span></div>
+    <div class="row"><label class="muted">Never charge above</label>
+      <select id="inMaxT"><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option></select></div>
     <div class="row"><label class="muted">Efficiency</label>
       <select id="inEffMode">
         <option value="central">Central 2.6 mi/kWh @70</option>
@@ -353,7 +355,8 @@ const ENGINE = (() => {
   // Minimizes charging time plus per-stop overhead. Driving time is the same for every plan at a given speed.
   // Every stop starts with the same pack temp; heat left over from an earlier stop is ignored (conservative).
   // `mile` and each stop's `mile` are trip miles (0 = trip start); `total` is the trip length.
-  function optimize({ mile, soc, packC, eff70, speed, enabled, floor = ARRIVAL_FLOOR, total = TOTAL_MILES, stops = STOPS }) {
+  // maxTarget caps every charge-to target (e.g. 80 for a user who never charges past 80%).
+  function optimize({ mile, soc, packC, eff70, speed, enabled, floor = ARRIVAL_FLOOR, total = TOTAL_MILES, stops = STOPS, maxTarget = 100 }) {
     const eff = eff70 * speedFactor(speed);
     const spm = socPerMile(eff);
     const memo = new Map();
@@ -380,7 +383,7 @@ const ENGINE = (() => {
         const a = curSoc - Math.max(0, s.mile - curMile) * spm;
         if (a < floor - 1e-9) return;
         const need = floor + (total - s.mile) * spm;
-        const maxT = Math.min(100, Math.ceil(need / SOC_STEP - 1e-9) * SOC_STEP);
+        const maxT = Math.min(maxTarget, 100, Math.ceil(need / SOC_STEP - 1e-9) * SOC_STEP);
         const minT = Math.floor(a / SOC_STEP + 1e-9) * SOC_STEP + SOC_STEP;
         for (let t = minT; t <= maxT; t += SOC_STEP) {
           const c = charge(a, t, s.capKw);
@@ -603,7 +606,7 @@ const OBDPARSE = (() => {
     soc: 100, socSrc: 'manual', speed: 70, effMode: 'central', measuredEff70: null,
     packF: 41, packSrc: 'estimate', milesLeftOverride: null, manualMile: 0, gpsMile: null, gpsOff: null,
     working: { madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: true }, adapter: false,
-    dir: 'out', wAddr: '', wExtra: 0, mAddr: '', mExtra: 0, manualTrip: null, gpsTrip: null,
+    maxTarget: 100, dir: 'out', wAddr: '', wExtra: 0, mAddr: '', mExtra: 0, manualTrip: null, gpsTrip: null,
   };
   let S = { ...defaults, ...safeJSON(localStorage.getItem(KEY_STATE), {}) };
   S.working = { ...defaults.working, ...(S.working || {}) };
@@ -660,7 +663,7 @@ const OBDPARSE = (() => {
     if (!Number.isFinite(soc)) { $('plan').innerHTML = '<div class="warn">Enter SOC.</div>'; return; }
     const enabled = {};
     for (const s of E.STOPS) enabled[s.id] = stopUsable(s.id);
-    const args = { mile, soc, packC: E.fToC(Number(S.packF)), eff70: eff70(), speed: Number(S.speed), enabled, total: g.total, stops: g.stops };
+    const args = { mile, soc, packC: E.fToC(Number(S.packF)), eff70: eff70(), speed: Number(S.speed), enabled, total: g.total, stops: g.stops, maxTarget: Number(S.maxTarget) || 100 };
     const r = E.planWithFallback(args);
     lastPlan = r;
     $('planTime').textContent = 'updated ' + fmtClock(new Date());
@@ -672,7 +675,7 @@ const OBDPARSE = (() => {
 
   function renderPlan(r, mile, soc, g) {
     if (mile >= g.total - 0.5) return `<div class="good">Arrived at ${g.to}.</div>`;
-    if (!r.feasible) return `<div class="bad">No plan reaches ${g.to} from ${soc}% at mile ${mile.toFixed(0)} with the chargers marked working. Charge at the nearest charger.</div>`;
+    if (!r.feasible) return `<div class="bad">No plan reaches ${g.to} from ${soc}% at mile ${mile.toFixed(0)} with the chargers marked working${Number(S.maxTarget) < 100 ? ` and a ${S.maxTarget}% charging limit. Try raising the limit under Settings` : ''}. Charge at the nearest charger.</div>`;
     const b = r.best;
     let h = '';
     if (r.floor < E.ARRIVAL_FLOOR) h += `<div class="bad">Can't keep a 10% floor. This plan arrives with only ${r.floor}%. Slow down or charge sooner.</div>`;
@@ -1117,6 +1120,8 @@ const OBDPARSE = (() => {
   }
   $('dirOut').addEventListener('click', () => setDir('out'));
   $('dirBack').addEventListener('click', () => setDir('back'));
+  $('inMaxT').value = String(S.maxTarget || 100);
+  $('inMaxT').addEventListener('change', (e) => { S.maxTarget = Number(e.target.value); saveState(); replan(); });
   $('inSoc').value = S.soc; $('inSpeed').value = String(S.speed); $('inEffMode').value = S.effMode;
   $('inPackF').value = S.packF; $('inLeft').value = S.milesLeftOverride ?? ''; $('inAdapter').checked = S.adapter;
 

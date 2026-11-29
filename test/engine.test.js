@@ -232,6 +232,15 @@ test('efficiency is not computed across a direction change', () => {
   assert.ok(!E.effFromLastTwo([{ mile: 300, soc: 30, dir: 'out' }, { mile: 320, soc: 20, dir: 'back' }]).ok);
 });
 
+test('max charge cap is respected', () => {
+  const g = E.tripGeometry({ dir: 'back' });
+  const r = E.planWithFallback({ mile: 0, soc: 100, packC: 25, eff70: 3.0, speed: 70, enabled: all4, total: g.total, stops: g.stops, maxTarget: 80 });
+  assert.ok(r.feasible);
+  for (const L of r.best.legs) assert.ok(L.targetSoc <= 80, `${L.stop.id} ${L.targetSoc}`);
+  const j = E.optimize({ ...base, enabled: { janesville: true }, maxTarget: 80 });
+  assert.ok(!j.feasible, 'Janesville-only to 80% should not reach Metamora in winter');
+});
+
 console.log('OBD parsing');
 // Build a fake ELM327 ATH1/ATS0 multi-frame reply for a payload.
 function elmFrames(id, payload, spaces = false) {
