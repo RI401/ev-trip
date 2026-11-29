@@ -1,5 +1,9 @@
 # EV Trip: Wausau → Metamora
 
+## 👉 [Open the app](https://ri401.github.io/ev-trip/)
+
+On iPhone, open the link in **Safari**, tap **Share**, then tap **Add to Home Screen**.
+
 A live charging planner for a winter drive in a 2022 Ioniq 5 RWD Long Range on I-39. It's an installable web app (PWA) that works offline once loaded.
 
 - `index.html` holds the whole app. The model sits between `/*ENGINE-START*/` and `/*ENGINE-END*/`, and the OBD parser between `/*OBDPARSE-START*/` and `/*OBDPARSE-END*/`.
