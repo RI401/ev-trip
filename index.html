@@ -1,0 +1,967 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101828">
+<title>EV Trip: Wausau to Metamora</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #101828; --card: #1a2438; --line: #2c3a55; --text: #eef2f8; --muted: #9aa8c0;
+    --accent: #3ccf91; --warn: #f5b94a; --bad: #ff6b6b; --btn: #2a3a5c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { padding: env(safe-area-inset-top) 12px 80px; max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 12px 0 8px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; }
+  .big { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .warn { color: var(--warn); } .bad { color: var(--bad); } .good { color: var(--accent); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  button, select, input { font: inherit; color: var(--text); background: var(--btn); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; min-height: 44px; }
+  input[type=number] { width: 6.5em; }
+  input[type=checkbox] { min-height: auto; width: 22px; height: 22px; vertical-align: middle; }
+  button.primary { background: var(--accent); color: #062b1c; font-weight: 700; border: none; }
+  button.flex { flex: 1 1 0; }
+  button:disabled { opacity: .45; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .tabs { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #0b1220;
+    border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+  .tabs button { flex: 1; border: none; border-radius: 0; background: transparent; color: var(--muted); }
+  .tabs button.on { color: var(--accent); font-weight: 700; }
+  .hidden { display: none !important; }
+  .stop { border-left: 4px solid var(--accent); padding: 6px 10px; margin: 8px 0; background: #142033; border-radius: 6px; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--warn); color: var(--warn); margin-left: 4px; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #0b1220; padding: 8px; border-radius: 8px; max-height: 240px; overflow: auto; }
+  label { user-select: none; }
+</style>
+</head>
+<body>
+<h1>EV Trip: Wausau → Metamora <span class="muted" id="ver"></span></h1>
+
+<!-- ===== Status (always visible) ===== -->
+<div class="card">
+  <div class="grid3">
+    <div><div class="lbl">Mile</div><div class="big" id="sMile">0</div><div class="muted" id="sMileSrc">manual</div></div>
+    <div><div class="lbl">SOC</div><div class="big" id="sSoc">—</div><div class="muted" id="sSocSrc">manual</div></div>
+    <div><div class="lbl">Miles left</div><div class="big" id="sLeft">328</div><div class="muted" id="sGps">GPS off</div></div>
+  </div>
+  <div class="row">
+    <label class="muted">SOC %</label>
+    <input id="inSoc" type="number" inputmode="decimal" min="0" max="100" step="1" value="100">
+    <button id="btnGps" class="flex">Start GPS</button>
+    <button id="btnLog" class="flex primary">Log this point</button>
+  </div>
+  <div class="row">
+    <button id="btnReached" class="flex">Reached charger</button>
+    <button id="btnDepart" class="flex">Leaving charger</button>
+  </div>
+  <div class="muted" id="msg"></div>
+</div>
+
+<!-- ===== PLAN TAB ===== -->
+<section id="tab-plan">
+  <div class="card">
+    <h2>Plan <span class="muted" id="planTime"></span></h2>
+    <div id="plan"></div>
+  </div>
+  <div class="card">
+    <h2>Speed vs total time</h2>
+    <div id="speeds"></div>
+    <div class="muted">I-39 is posted 70 mph in WI and IL. Driving time assumes a steady speed. It ignores traffic, the Madison EA detour, and stops other than charging.</div>
+  </div>
+  <div class="card">
+    <h2>Checkpoints</h2>
+    <div id="checkpoints"></div>
+  </div>
+  <div class="card">
+    <h2>Settings</h2>
+    <div class="row"><label class="muted">Speed</label>
+      <select id="inSpeed"><option>55</option><option>60</option><option>65</option><option selected>70</option><option>75</option></select>
+      <span class="muted">mph</span></div>
+    <div class="row"><label class="muted">Efficiency</label>
+      <select id="inEffMode">
+        <option value="central">Central 2.6 mi/kWh @70</option>
+        <option value="conservative">Conservative 2.35 @70</option>
+        <option value="measured">Measured (from log)</option>
+      </select></div>
+    <div class="row muted" id="effInfo"></div>
+    <div class="row"><label class="muted">Pack temp</label>
+      <input id="inPackF" type="number" inputmode="decimal" step="1" value="41"><span class="muted">°F <span id="packSrc">(estimate)</span></span></div>
+    <div class="row"><label class="muted">Miles left override</label>
+      <input id="inLeft" type="number" inputmode="decimal" step="1" placeholder="none">
+      <button id="btnLeftClear">Clear</button></div>
+    <div class="muted">Use the override when GPS is wrong or off. It stays in effect until you clear it.</div>
+    <h2 style="margin-top:12px">Chargers working?</h2>
+    <div id="chargerChecks"></div>
+    <div class="row"><label><input type="checkbox" id="inAdapter"> NACS adapter on board (needed for Tesla)</label></div>
+  </div>
+</section>
+
+<!-- ===== HISTORY TAB ===== -->
+<section id="tab-history" class="hidden">
+  <div class="card">
+    <h2>Trip history</h2>
+    <div id="histSummary" class="muted"></div>
+    <div class="row">
+      <button id="btnExport" class="flex">Export CSV</button>
+      <button id="btnClear" class="flex">Clear log</button>
+    </div>
+    <div style="overflow-x:auto"><table id="histTable"></table></div>
+  </div>
+</section>
+
+<!-- ===== CHARGERS TAB ===== -->
+<section id="tab-chargers" class="hidden">
+  <div class="card">
+    <h2>Chargers</h2>
+    <div class="muted">Status and prices change. Anything not confirmed is marked <span class="tag">UNVERIFIED</span>. Check the network's app before you rely on a stop.</div>
+    <div id="chargerList"></div>
+  </div>
+</section>
+
+<!-- ===== OBD TAB ===== -->
+<section id="tab-obd" class="hidden">
+  <div class="card">
+    <h2>OBD dongle (Bluetooth LE)</h2>
+    <div class="muted" id="obdSupport"></div>
+    <div class="row">
+      <button id="btnObd" class="flex primary">Connect dongle</button>
+      <button id="btnObdStop" class="flex" disabled>Disconnect</button>
+    </div>
+    <div class="row"><label><input type="checkbox" id="inObdSoc" checked> Use OBD SOC and pack temp in the plan</label></div>
+    <table id="obdTable"></table>
+    <div class="muted" style="margin-top:8px">
+      <b>PID source:</b> OpenVehicles OVMS v3, <code>vehicle_hyundai_ioniq5</code> (community reverse-engineering, not Hyundai documentation).
+      No one has checked these PIDs on this car yet. SOC, temperatures, voltage and current come from BMS 7E4 → 7EC (PIDs 220101 and 220105).
+      Speed (7B3 → 7BB, 220100, byte 29) is marked "??" even in the OVMS code, so it is shown next to GPS speed for comparison and is <b>not</b> used for planning.
+      Use the raw log below to check the bytes.
+    </div>
+    <h2 style="margin-top:12px">Raw log</h2>
+    <pre id="obdRaw"></pre>
+  </div>
+</section>
+
+<nav class="tabs">
+  <button data-tab="plan" class="on">Plan</button>
+  <button data-tab="history">History</button>
+  <button data-tab="chargers">Chargers</button>
+  <button data-tab="obd">OBD</button>
+</nav>
+
+<script>
+/*ENGINE-START*/
+// Pure model: route, GPS snapping, charging and optimizer. No DOM access, so it can be tested in Node.
+const ENGINE = (() => {
+  const USABLE_KWH = 74;
+  const ARRIVAL_FLOOR = 10;      // % SOC minimum on arrival anywhere
+  const SOC_STEP = 2;            // charge-to targets in 2% steps
+  const TOTAL_MILES = 328;
+
+  // Charge curve, kW by displayed SOC. 12 points spaced evenly over 0..100%.
+  const CURVE_KW = [170, 200, 220, 228, 225, 215, 195, 150, 120, 100, 60, 15];
+  const CURVE_SOC = CURVE_KW.map((_, i) => (i * 100) / (CURVE_KW.length - 1));
+  // Cold derate multiplier by pack temp, 7 points spaced evenly over -10..25 °C.
+  const DERATE = [0.12, 0.25, 0.33, 0.50, 0.70, 0.90, 1.0];
+  const DERATE_C = DERATE.map((_, i) => -10 + (i * 35) / (DERATE.length - 1));
+  const SELF_HEAT_C_PER_KWH = 0.30;
+
+  const EFF_70 = { central: 2.6, conservative: 2.35 };
+  const SPEED_FACTOR = { 55: 1.27, 60: 1.17, 65: 1.08, 70: 1.0, 75: 0.89 };
+
+  // Road miles from Wausau. Janesville 170 is published; the other anchors come from your notes.
+  // The points between anchors are approximate I-39 coordinates, used only for GPS snapping.
+  // The leg after I-39 into Metamora (via Benson/Roanoke on IL-116) is an assumed route.
+  const ROUTE = [
+    [44.9200, -89.6500, 0],      // Wausau (I-39, Rib Mountain)
+    [44.7900, -89.6900, null],   // Mosinee
+    [44.6600, -89.6100, null],
+    [44.5350, -89.5400, 32],     // Stevens Point (US-10)
+    [44.4550, -89.5250, null],   // Plover
+    [44.3100, -89.5100, null],
+    [44.0400, -89.5000, null],   // Coloma
+    [43.8800, -89.4800, null],   // Westfield
+    [43.7300, -89.4500, null],
+    [43.5600, -89.4700, 105],    // Portage
+    [43.4900, -89.4000, null],
+    [43.3300, -89.3700, null],   // Arlington
+    [43.1800, -89.3200, null],
+    [43.1200, -89.3070, 137],    // Madison EA (Nakoosa Trl), near I-39/90/94
+    [43.0600, -89.2800, null],
+    [42.9500, -89.2000, null],
+    [42.8400, -89.0700, null],   // Edgerton
+    [42.7200, -89.0000, 170],    // Janesville IONNA
+    [42.5300, -89.0000, null],   // Beloit
+    [42.4970, -88.9900, null],   // WI/IL line
+    [42.2300, -88.9700, null],   // I-39 / I-90 split, Cherry Valley
+    [42.1500, -89.0400, null],
+    [41.9200, -89.0500, 228],    // Rochelle (exit 99, IL-38)
+    [41.7500, -89.0800, null],
+    [41.5500, -89.1000, null],   // Mendota
+    [41.3600, -89.1100, null],   // LaSalle/Peru, I-80
+    [41.2100, -89.0700, null],   // Tonica
+    [41.0500, -89.0600, null],   // Wenona
+    [40.9300, -89.0400, null],   // leave I-39 (assumed)
+    [40.8500, -89.1200, null],   // Benson
+    [40.7950, -89.2000, null],   // Roanoke
+    [40.7900, -89.3600, 328],    // Metamora
+  ];
+
+  const STOPS = [
+    { id: 'madison', name: 'Madison EA (Walmart)', mile: 137, capKw: 150, overheadMin: 4 },
+    { id: 'janesville', name: 'Janesville IONNA', mile: 170, capKw: 400, overheadMin: 4 },
+    { id: 'rochelle_pilot', name: 'Rochelle Pilot (EVgo/GM)', mile: 228, capKw: 350, overheadMin: 4, unverified: true },
+    { id: 'rochelle_tesla', name: 'Rochelle Tesla SC', mile: 228, capKw: 100, overheadMin: 7, needsAdapter: true },
+  ];
+
+  const CHECKPOINTS = [
+    { name: 'Stevens Point', mile: 32 },
+    { name: 'Portage', mile: 105 },
+  ];
+
+  // ---------- helpers ----------
+  function interp(xs, ys, x) {
+    if (x <= xs[0]) return ys[0];
+    const n = xs.length - 1;
+    if (x >= xs[n]) return ys[n];
+    let i = 0;
+    while (x > xs[i + 1]) i++;
+    const f = (x - xs[i]) / (xs[i + 1] - xs[i]);
+    return ys[i] + f * (ys[i + 1] - ys[i]);
+  }
+  const fToC = (f) => ((f - 32) * 5) / 9;
+  const cToF = (c) => (c * 9) / 5 + 32;
+
+  function haversineMi(lat1, lon1, lat2, lon2) {
+    const R = 3958.8, r = Math.PI / 180;
+    const dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  // Give every vertex a road mile: between two anchors, split the road miles in proportion to straight-line length.
+  function buildRouteMiles(route) {
+    const miles = new Array(route.length);
+    let a = 0;
+    for (let b = 1; b < route.length; b++) {
+      if (route[b][2] == null) continue;
+      const seg = [];
+      let total = 0;
+      for (let i = a; i < b; i++) {
+        const d = haversineMi(route[i][0], route[i][1], route[i + 1][0], route[i + 1][1]);
+        seg.push(d); total += d;
+      }
+      const m0 = route[a][2], m1 = route[b][2];
+      miles[a] = m0;
+      let acc = 0;
+      for (let i = a; i < b; i++) {
+        acc += seg[i - a];
+        miles[i + 1] = m0 + (total > 0 ? (acc / total) * (m1 - m0) : 0);
+      }
+      a = b;
+    }
+    if (route[0][2] == null || route[route.length - 1][2] == null) throw new Error('route needs anchors at both ends');
+    return miles;
+  }
+  const ROUTE_MILES = buildRouteMiles(ROUTE);
+
+  // Snap a GPS fix to the route. Projects onto each segment in a local flat frame
+  // (longitude scaled by cos(latitude)), so the result is in miles and works at any latitude.
+  function snapToRoute(lat, lon, route = ROUTE, miles = ROUTE_MILES) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const kx = 69.172 * Math.cos((lat * Math.PI) / 180); // miles per degree of longitude here
+    const ky = 69.055;                                    // miles per degree of latitude
+    let best = null;
+    for (let i = 0; i < route.length - 1; i++) {
+      const ax = (route[i][1] - lon) * kx, ay = (route[i][0] - lat) * ky;
+      const bx = (route[i + 1][1] - lon) * kx, by = (route[i + 1][0] - lat) * ky;
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 > 0 ? -(ax * dx + ay * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const px = ax + t * dx, py = ay + t * dy;
+      const d = Math.hypot(px, py);
+      if (!best || d < best.offRouteMi) {
+        best = { seg: i, t, offRouteMi: d, mile: miles[i] + t * (miles[i + 1] - miles[i]) };
+      }
+    }
+    return best;
+  }
+
+  // ---------- energy ----------
+  function speedFactor(mph) {
+    if (SPEED_FACTOR[mph] != null) return SPEED_FACTOR[mph];
+    const xs = Object.keys(SPEED_FACTOR).map(Number).sort((a, b) => a - b);
+    return interp(xs, xs.map((x) => SPEED_FACTOR[x]), mph);
+  }
+  const socPerMile = (effMiPerKwh) => 100 / (effMiPerKwh * USABLE_KWH);
+
+  // Charge from fromSoc to toSoc with the pack starting at packC; the pack warms as it charges.
+  function chargeMinutes(fromSoc, toSoc, packC, capKw) {
+    if (!(toSoc > fromSoc)) return { min: 0, endC: packC, kwh: 0 };
+    let soc = fromSoc, t = packC, hours = 0, kwhTot = 0;
+    const d = 0.25;
+    while (soc < toSoc - 1e-9) {
+      const step = Math.min(d, toSoc - soc);
+      const kwh = (USABLE_KWH * step) / 100;
+      const kw = Math.max(0.5, Math.min(capKw, interp(CURVE_SOC, CURVE_KW, soc + step / 2) * interp(DERATE_C, DERATE, t)));
+      hours += kwh / kw;
+      t += SELF_HEAT_C_PER_KWH * kwh;
+      kwhTot += kwh;
+      soc += step;
+    }
+    return { min: hours * 60, endC: t, kwh: kwhTot };
+  }
+
+  // ---------- optimizer ----------
+  // Tries every set of stops (in route order, one per location) and every charge-to target in 2% steps.
+  // Minimizes charging time plus per-stop overhead. Driving time is the same for every plan at a given speed.
+  // Every stop starts with the same pack temp; heat left over from an earlier stop is ignored (conservative).
+  function optimize({ mile, soc, packC, eff70, speed, enabled, floor = ARRIVAL_FLOOR }) {
+    const eff = eff70 * speedFactor(speed);
+    const spm = socPerMile(eff);
+    const memo = new Map();
+    const charge = (a, t, cap) => {
+      const k = a.toFixed(2) + '|' + t + '|' + cap;
+      if (!memo.has(k)) memo.set(k, chargeMinutes(a, t, packC, cap));
+      return memo.get(k);
+    };
+    const cands = STOPS.filter((s) => enabled[s.id] === true && s.mile >= mile - 0.5 && s.mile < TOTAL_MILES);
+    const plans = [];
+    for (let mask = 0; mask < 1 << cands.length; mask++) {
+      const seq = cands.filter((_, i) => (mask >> i) & 1);
+      if (seq.some((s, i) => i > 0 && Math.abs(s.mile - seq[i - 1].mile) < 0.5)) continue;
+      let best = null;
+      const legs = [];
+      const rec = (k, curMile, curSoc, acc) => {
+        if (k === seq.length) {
+          const arr = curSoc - (TOTAL_MILES - curMile) * spm;
+          if (arr < floor - 1e-9) return;
+          if (!best || acc < best.stopMin) best = { legs: legs.slice(), stopMin: acc, arriveSoc: arr };
+          return;
+        }
+        const s = seq[k];
+        const a = curSoc - Math.max(0, s.mile - curMile) * spm;
+        if (a < floor - 1e-9) return;
+        const need = floor + (TOTAL_MILES - s.mile) * spm;
+        const maxT = Math.min(100, Math.ceil(need / SOC_STEP - 1e-9) * SOC_STEP);
+        const minT = Math.floor(a / SOC_STEP + 1e-9) * SOC_STEP + SOC_STEP;
+        for (let t = minT; t <= maxT; t += SOC_STEP) {
+          const c = charge(a, t, s.capKw);
+          const cost = acc + c.min + s.overheadMin;
+          if (best && cost >= best.stopMin) continue;
+          legs.push({ stop: s, arriveSoc: a, targetSoc: t, chargeMin: c.min, overheadMin: s.overheadMin, kwh: c.kwh });
+          rec(k + 1, s.mile, t, cost);
+          legs.pop();
+        }
+      };
+      rec(0, mile, soc, 0);
+      if (best) plans.push(best);
+    }
+    plans.sort((x, y) => x.stopMin - y.stopMin);
+    const driveMin = (Math.max(0, TOTAL_MILES - mile) / speed) * 60;
+    return {
+      feasible: plans.length > 0, best: plans[0] || null, plans, driveMin, eff, spm, floor,
+      totalMin: plans[0] ? plans[0].stopMin + driveMin : null,
+    };
+  }
+
+  // Lowers the floor if no plan meets 10%, so the driver still gets a plan, with a warning.
+  function planWithFallback(args) {
+    for (const floor of [ARRIVAL_FLOOR, 5, 0]) {
+      const r = optimize({ ...args, floor });
+      if (r.feasible) return r;
+    }
+    return optimize({ ...args, floor: ARRIVAL_FLOOR });
+  }
+
+  // Efficiency from the last two log entries. Skips pairs that include charging or are too short to measure.
+  function effFromLastTwo(log) {
+    if (log.length < 2) return { ok: false, why: 'need two logged points' };
+    const a = log[log.length - 2], b = log[log.length - 1];
+    const dMi = b.mile - a.mile, dSoc = a.soc - b.soc;
+    if (!(dMi >= 5)) return { ok: false, why: 'last two points are less than 5 mi apart' };
+    if (!(dSoc >= 2)) return { ok: false, why: 'SOC did not drop by 2% or more (charged in between?)' };
+    const eff = dMi / ((dSoc / 100) * USABLE_KWH);
+    if (eff < 1 || eff > 5) return { ok: false, why: `implausible ${eff.toFixed(2)} mi/kWh` };
+    return { ok: true, eff, dMi, dSoc };
+  }
+
+  return {
+    USABLE_KWH, ARRIVAL_FLOOR, TOTAL_MILES, CURVE_KW, CURVE_SOC, DERATE, DERATE_C, EFF_70, SPEED_FACTOR,
+    ROUTE, ROUTE_MILES, STOPS, CHECKPOINTS,
+    interp, fToC, cToF, haversineMi, buildRouteMiles, snapToRoute, speedFactor, socPerMile,
+    chargeMinutes, optimize, planWithFallback, effFromLastTwo,
+  };
+})();
+/*ENGINE-END*/
+
+/*OBDPARSE-START*/
+// Pure ELM327 / ISO-TP parsing and Ioniq 5 decoding. No DOM or Bluetooth here, so it can be tested in Node.
+// Byte positions from OVMS v3 vehicle_hyundai_ioniq5 (community reverse-engineering; not checked on this car).
+// Index 0 = first byte AFTER the "62 01 01" positive-response header.
+const OBDPARSE = (() => {
+  // Parse ELM327 output with headers on (ATH1). Returns { [canId]: bytes[] } with ISO-TP frames reassembled.
+  function parseElm(text) {
+    const out = {}, multi = {}, errors = [];
+    for (let raw of String(text).split(/[\r\n]+/)) {
+      const line = raw.replace(/[\s>]/g, '').toUpperCase();
+      if (!line) continue;
+      if (!/^[0-9A-F]+$/.test(line) || line.length < 5 || (line.length - 3) % 2 !== 0) {
+        if (/NODATA|ERROR|UNABLE|STOPPED|BUS|CANERROR|\?/.test(line)) errors.push(line);
+        continue;
+      }
+      const id = line.slice(0, 3);
+      const b = line.slice(3).match(/../g).map((h) => parseInt(h, 16));
+      const type = b[0] >> 4;
+      if (type === 0) {
+        const n = b[0] & 0x0f;
+        out[id] = b.slice(1, 1 + n);
+      } else if (type === 1) {
+        const n = ((b[0] & 0x0f) << 8) | b[1];
+        multi[id] = { n, data: b.slice(2), next: 1, bad: false };
+      } else if (type === 2) {
+        const m = multi[id];
+        if (!m) continue;
+        if ((b[0] & 0x0f) !== (m.next & 0x0f)) m.bad = true;
+        m.next++;
+        m.data.push(...b.slice(1));
+      }
+    }
+    for (const id in multi) {
+      const m = multi[id];
+      if (m.bad) errors.push(`${id}: frame sequence gap`);
+      else if (m.data.length < m.n) errors.push(`${id}: incomplete (${m.data.length}/${m.n} bytes)`);
+      else out[id] = m.data.slice(0, m.n);
+    }
+    return { frames: out, errors };
+  }
+
+  const u8 = (d, i) => d[i];
+  const s8 = (d, i) => (d[i] > 127 ? d[i] - 256 : d[i]);
+  const u16 = (d, i) => (d[i] << 8) | d[i + 1];
+  const s16 = (d, i) => { const v = u16(d, i); return v > 32767 ? v - 65536 : v; };
+
+  function stripHeader(payload, pid) {
+    if (!payload || payload.length < 3) return { err: 'empty response' };
+    if (payload[0] === 0x7f) return { err: `negative response 7F ${hex(payload[1])} ${hex(payload[2])}` };
+    const hi = (pid >> 8) & 0xff, lo = pid & 0xff;
+    if (payload[0] !== 0x62 || payload[1] !== hi || payload[2] !== lo) return { err: 'unexpected header ' + payload.slice(0, 3).map(hex).join(' ') };
+    return { d: payload.slice(3) };
+  }
+  const hex = (v) => (v == null ? '??' : v.toString(16).toUpperCase().padStart(2, '0'));
+
+  // BMS 7EC, PID 0101.
+  function decode0101(payload) {
+    const { d, err } = stripHeader(payload, 0x0101);
+    if (err) return { err };
+    if (d.length < 21) return { err: `too short (${d.length} bytes)` };
+    return {
+      socBms: u8(d, 4) / 2,
+      currentA: s16(d, 10) / 10,          // negative = charging (OVMS convention)
+      packV: u16(d, 12) / 10,
+      maxC: s8(d, 14),                     // OVMS reads unsigned; signed here so sub-zero °C reads correctly
+      minC: s8(d, 15),
+      modulesC: [16, 17, 18, 19, 20].map((i) => s8(d, i)),
+    };
+  }
+
+  // BMS 7EC, PID 0105.
+  function decode0105(payload) {
+    const { d, err } = stripHeader(payload, 0x0105);
+    if (err) return { err };
+    if (d.length < 32) return { err: `too short (${d.length} bytes)` };
+    const r = { socDisplay: u8(d, 31) / 2, sohPct: u16(d, 25) / 10 };
+    if (d.length >= 43) r.modulesC = [9, 10, 11, 12, 13, 14, 15, 39, 40, 41, 42].map((i) => s8(d, i));
+    return r;
+  }
+
+  // 7BB, PID 0100. Speed byte 29 in km/h. OVMS itself marks this "??", so treat it as unverified.
+  function decode0100(payload) {
+    const { d, err } = stripHeader(payload, 0x0100);
+    if (err) return { err };
+    if (d.length < 30) return { err: `too short (${d.length} bytes)` };
+    return { speedKmh: u8(d, 29), speedMph: u8(d, 29) * 0.621371 };
+  }
+
+  // Checks that catch a wrong byte offset (values outside what this car can produce).
+  function sanity(v) {
+    const w = [];
+    if (v.socBms != null && (v.socBms < 0 || v.socBms > 100)) w.push('BMS SOC out of range');
+    if (v.socDisplay != null && (v.socDisplay < 0 || v.socDisplay > 100)) w.push('display SOC out of range');
+    if (v.socBms != null && v.socDisplay != null && Math.abs(v.socBms - v.socDisplay) > 10) w.push('BMS and display SOC differ by >10%');
+    if (v.packV != null && (v.packV < 450 || v.packV > 850)) w.push('pack voltage outside 450–850 V');
+    if (v.minC != null && v.maxC != null && (v.minC > v.maxC || v.minC < -40 || v.maxC > 70)) w.push('pack temps implausible');
+    return w;
+  }
+
+  return { parseElm, decode0101, decode0105, decode0100, sanity, hex };
+})();
+/*OBDPARSE-END*/
+
+// ======================= APP (browser only) =======================
+(() => {
+  const E = ENGINE, $ = (id) => document.getElementById(id);
+  const VERSION = 'v2.0';
+  const KEY_STATE = 'evtrip.state.v2', KEY_LOG = 'evtrip.log.v1';
+  $('ver').textContent = VERSION;
+
+  // ---------- chargers (display data; nothing here is live status) ----------
+  const CHARGER_INFO = [
+    { id: 'janesville', name: 'Janesville IONNA', addr: '2081 Morse St, Janesville WI', mile: 170,
+      detail: '10 CCS / 6 NACS, 400 kW', price: 'about $0.33/kWh (from earlier notes; check at the charger)' },
+    { id: 'madison', name: 'Madison Electrify America (Walmart)', addr: '4198 Nakoosa Trl, Madison WI', mile: 137,
+      detail: '4 × 150 kW CCS', price: 'not verified' },
+    { id: 'rochelle_pilot', name: 'Rochelle Pilot #1181', addr: '1201 E IL-38, Rochelle IL (I-39 exit 99)', mile: 228,
+      detail: '4 EV chargers, 350 kW EVgo / GM Energy', price: 'not verified', unverified: 'Status and price UNVERIFIED' },
+    { id: 'rochelle_tesla', name: 'Rochelle Tesla Supercharger', addr: '330 S 7th St, Rochelle IL', mile: 228,
+      detail: 'About 100 kW effective for this 800 V car. Needs a NACS adapter.', price: 'not verified' },
+    { id: 'morton', name: 'Morton IONNA', addr: '1801 N Morton Ave, Morton IL', mile: null,
+      detail: '400 kW. Past Metamora, so the planner does not use it.', price: 'not verified' },
+    { id: 'peoria_ea', name: 'Peoria-area Electrify America', addr: '8400 N Orange Prairie Rd, Peoria IL', mile: null,
+      detail: 'Off route near the destination. The planner does not use it.', price: 'not verified', unverified: 'UNVERIFIED' },
+  ];
+
+  // ---------- state ----------
+  const defaults = {
+    soc: 100, socSrc: 'manual', speed: 70, effMode: 'central', measuredEff70: null,
+    packF: 41, packSrc: 'estimate', milesLeftOverride: null, manualMile: 0, gpsMile: null, gpsOff: null,
+    working: { madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: true }, adapter: false,
+  };
+  let S = { ...defaults, ...safeJSON(localStorage.getItem(KEY_STATE), {}) };
+  S.working = { ...defaults.working, ...(S.working || {}) };
+  let LOG = safeJSON(localStorage.getItem(KEY_LOG), []);
+  if (!Array.isArray(LOG)) LOG = [];
+  S.gpsMile = null; // a fix from a previous session is stale
+  if (S.socSrc === 'OBD') { S.socSrc = 'manual (last OBD)'; S.packSrc = 'last OBD'; }
+
+  function safeJSON(s, fb) { try { return s ? JSON.parse(s) : fb; } catch { return fb; } }
+  const saveState = () => localStorage.setItem(KEY_STATE, JSON.stringify(S));
+  const saveLog = () => localStorage.setItem(KEY_LOG, JSON.stringify(LOG));
+  const fmtMin = (m) => { m = Math.round(m); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+  const fmtClock = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function msg(t, cls = '') { const m = $('msg'); m.className = 'muted ' + cls; m.textContent = t; }
+
+  function currentMile() {
+    if (S.milesLeftOverride != null) return { mile: Math.max(0, Math.min(E.TOTAL_MILES, E.TOTAL_MILES - S.milesLeftOverride)), src: 'override' };
+    if (S.gpsMile != null) return { mile: S.gpsMile, src: 'GPS' };
+    return { mile: S.manualMile || 0, src: 'manual' };
+  }
+  function eff70() {
+    if (S.effMode === 'measured' && S.measuredEff70) return S.measuredEff70;
+    return E.EFF_70[S.effMode] || E.EFF_70.central;
+  }
+  const stopUsable = (id) => S.working[id] !== false && (id !== 'rochelle_tesla' || S.adapter);
+
+  // ---------- render ----------
+  let lastPlan = null;
+  function replan() {
+    const { mile, src } = currentMile();
+    const soc = Number(S.soc);
+    $('sMile').textContent = mile.toFixed(0);
+    $('sMileSrc').textContent = src;
+    $('sSoc').textContent = Number.isFinite(soc) ? soc.toFixed(0) + '%' : '—';
+    $('sSocSrc').textContent = S.socSrc;
+    $('sLeft').textContent = Math.max(0, E.TOTAL_MILES - mile).toFixed(0);
+    $('packSrc').textContent = `(${S.packSrc})`;
+    const effTxt = S.measuredEff70 ? `Measured: ${S.measuredEff70.toFixed(2)} mi/kWh scaled to 70 mph.` : 'Measured: none yet (log two points while driving).';
+    $('effInfo').textContent = `Using ${eff70().toFixed(2)} mi/kWh @70 → ${(eff70() * E.speedFactor(S.speed)).toFixed(2)} at ${S.speed} mph. ${effTxt}`;
+
+    if (!Number.isFinite(soc)) { $('plan').innerHTML = '<div class="warn">Enter SOC.</div>'; return; }
+    const enabled = {};
+    for (const s of E.STOPS) enabled[s.id] = stopUsable(s.id);
+    const args = { mile, soc, packC: E.fToC(Number(S.packF)), eff70: eff70(), speed: Number(S.speed), enabled };
+    const r = E.planWithFallback(args);
+    lastPlan = r;
+    $('planTime').textContent = 'updated ' + fmtClock(new Date());
+    $('plan').innerHTML = renderPlan(r, mile, soc);
+    $('speeds').innerHTML = renderSpeeds(args);
+    $('checkpoints').innerHTML = renderCheckpoints(mile, soc, r.spm);
+  }
+
+  function renderPlan(r, mile, soc) {
+    if (mile >= E.TOTAL_MILES - 0.5) return '<div class="good">Arrived at Metamora.</div>';
+    if (!r.feasible) return `<div class="bad">No plan reaches Metamora from ${soc}% at mile ${mile.toFixed(0)} with the chargers marked working. Charge at the nearest charger.</div>`;
+    const b = r.best;
+    let h = '';
+    if (r.floor < E.ARRIVAL_FLOOR) h += `<div class="bad">Can't keep a 10% floor. This plan arrives with only ${r.floor}%. Slow down or charge sooner.</div>`;
+    if (!b.legs.length) h += '<div class="good">No charging needed.</div>';
+    for (const L of b.legs) {
+      const tag = L.stop.unverified ? '<span class="tag">UNVERIFIED</span>' : '';
+      const here = Math.abs(L.stop.mile - mile) < 0.5 ? ' (here)' : ` (mile ${L.stop.mile}, ${(L.stop.mile - mile).toFixed(0)} mi ahead)`;
+      h += `<div class="stop"><b>${esc(L.stop.name)}</b>${tag}<span class="muted">${here}</span><br>
+        Arrive <b>${L.arriveSoc.toFixed(0)}%</b> → charge to <b>${L.targetSoc}%</b>
+        · ${fmtMin(L.chargeMin)} charging + ${L.overheadMin} min stop · ${L.kwh.toFixed(1)} kWh</div>`;
+    }
+    const eta = new Date(Date.now() + r.totalMin * 60000);
+    h += `<div>Arrive Metamora with <b>${b.arriveSoc.toFixed(0)}%</b>.</div>
+      <div>Stops ${fmtMin(b.stopMin)} + driving ${fmtMin(r.driveMin)} = <b>${fmtMin(r.totalMin)}</b> · ETA ${fmtClock(eta)}</div>`;
+    const alts = r.plans.slice(1, 3).map((p) => {
+      const names = p.legs.map((L) => `${L.stop.name.split(' ')[0]} →${L.targetSoc}%`).join(', ') || 'no stop';
+      return `<li>${esc(names)}: +${fmtMin(p.stopMin - b.stopMin)}</li>`;
+    }).join('');
+    if (alts) h += `<div class="muted" style="margin-top:6px">Alternatives:<ul style="margin:4px 0">${alts}</ul></div>`;
+    return h;
+  }
+
+  function renderSpeeds(args) {
+    let h = '<table><tr><th>mph</th><th>Stops</th><th>Charging + stops</th><th>Total</th></tr>';
+    const rows = [60, 65, 70, 75].map((sp) => ({ sp, r: E.optimize({ ...args, speed: sp }) }));
+    const bestT = Math.min(...rows.filter((x) => x.r.feasible).map((x) => x.r.totalMin));
+    for (const { sp, r } of rows) {
+      if (!r.feasible) { h += `<tr><td>${sp}</td><td colspan="3" class="bad">not feasible</td></tr>`; continue; }
+      const names = r.best.legs.map((L) => L.stop.name.split(' ')[0]).join(' + ') || 'none';
+      const cls = Math.abs(r.totalMin - bestT) < 0.5 ? 'good' : '';
+      h += `<tr class="${cls}"><td>${sp}${sp === Number(S.speed) ? ' ◀' : ''}${sp > 70 ? '<div class="muted">over limit</div>' : ''}</td><td>${esc(names)}</td><td>${fmtMin(r.best.stopMin)}</td><td>${fmtMin(r.totalMin)}</td></tr>`;
+    }
+    return h + '</table>';
+  }
+
+  function renderCheckpoints(mile, soc, spm) {
+    let h = '';
+    for (const c of E.CHECKPOINTS) {
+      if (c.mile <= mile) { h += `<div class="muted">${c.name} (mile ${c.mile}): passed</div>`; continue; }
+      h += `<div>${c.name} (mile ${c.mile}): expect about <b>${(soc - (c.mile - mile) * spm).toFixed(0)}%</b> before any stop</div>`;
+    }
+    const jv = 170, port = 105;
+    h += `<div class="muted">To reach Janesville with ${E.ARRIVAL_FLOOR}% left you need ${(E.ARRIVAL_FLOOR + (jv - port) * spm).toFixed(0)}% at Portage.</div>`;
+    return h;
+  }
+
+  // ---------- history ----------
+  function segEff(i) {
+    if (i === 0) return null;
+    const r = E.effFromLastTwo([LOG[i - 1], LOG[i]]);
+    return r.ok ? r.eff : null;
+  }
+  function renderHistory() {
+    const t = $('histTable');
+    if (!LOG.length) { t.innerHTML = ''; $('histSummary').textContent = 'Nothing logged yet.'; return; }
+    let h = '<tr><th>Time</th><th>Mile</th><th>SOC</th><th>Event</th><th>mi/kWh</th></tr>';
+    let mi = 0, kwh = 0;
+    for (let i = LOG.length - 1; i >= 0; i--) {
+      const p = LOG[i], e = segEff(i);
+      if (e) { mi += p.mile - LOG[i - 1].mile; kwh += ((LOG[i - 1].soc - p.soc) / 100) * E.USABLE_KWH; }
+      const ev = p.event === 'arrive' ? `Arrived ${esc(p.stop || '')}` : p.event === 'depart' ? `Left ${esc(p.stop || '')}` : 'Point';
+      h += `<tr><td>${fmtClock(new Date(p.t))}</td><td>${p.mile.toFixed(1)}</td><td>${p.soc}%</td><td>${ev}<div class="muted">${esc(p.src)}</div></td><td>${e ? e.toFixed(2) : ''}</td></tr>`;
+    }
+    t.innerHTML = h;
+    const avg = kwh > 0 ? ` Average ${(mi / kwh).toFixed(2)} mi/kWh over ${mi.toFixed(0)} mi of measured driving.` : '';
+    $('histSummary').textContent = `${LOG.length} entries.${avg}`;
+  }
+
+  function addLog(event, extra = {}) {
+    const soc = Number(S.soc);
+    if (!Number.isFinite(soc)) { msg('Enter SOC first.', 'warn'); return null; }
+    const { mile, src } = currentMile();
+    const p = { t: new Date().toISOString(), mile: Math.round(mile * 10) / 10, soc, event, src,
+      lat: lastFix ? lastFix.lat : null, lon: lastFix ? lastFix.lon : null, packF: Number(S.packF), speedSet: Number(S.speed), ...extra };
+    LOG.push(p);
+    saveLog();
+    return p;
+  }
+
+  function exportCSV() {
+    const cols = ['time_iso', 'mile', 'soc_pct', 'event', 'stop', 'mile_source', 'lat', 'lon', 'pack_f', 'speed_setting_mph', 'seg_mi_per_kwh'];
+    const q = (v) => { if (v == null) return ''; const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const lines = [cols.join(',')];
+    LOG.forEach((p, i) => {
+      const e = segEff(i);
+      lines.push([p.t, p.mile, p.soc, p.event, p.stop, p.src, p.lat, p.lon, p.packF, p.speedSet, e ? e.toFixed(3) : ''].map(q).join(','));
+    });
+    const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `ev-trip-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  // ---------- chargers ----------
+  function renderChargers() {
+    $('chargerChecks').innerHTML = E.STOPS.map((s) =>
+      `<div class="row"><label><input type="checkbox" data-stop="${s.id}" ${S.working[s.id] !== false ? 'checked' : ''}> ${esc(s.name)} (mile ${s.mile})</label>${s.unverified ? '<span class="tag">UNVERIFIED</span>' : ''}</div>`).join('');
+    $('chargerList').innerHTML = CHARGER_INFO.map((c) => `<div class="stop"><b>${esc(c.name)}</b>${c.unverified ? `<span class="tag">${esc(c.unverified)}</span>` : ''}<br>
+      ${esc(c.addr)}${c.mile != null ? ` · mile ${c.mile}` : ''}<br>${esc(c.detail)}<br><span class="muted">Price: ${esc(c.price)}</span><br>
+      <a style="color:var(--accent)" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.addr)}" target="_blank" rel="noopener">Open in Maps</a></div>`).join('');
+  }
+
+  function nearestStop(mile) {
+    let best = null;
+    for (const s of E.STOPS) if (!best || Math.abs(s.mile - mile) < Math.abs(best.mile - mile)) best = s;
+    return best;
+  }
+  function chargerForQuick() {
+    // Use the next planned stop if there is one, otherwise the nearest charger.
+    const { mile } = currentMile();
+    const L = lastPlan && lastPlan.best && lastPlan.best.legs[0];
+    if (L && L.stop.mile - mile < 15) return L.stop;
+    return nearestStop(mile);
+  }
+
+  // ---------- GPS ----------
+  let watchId = null, lastFix = null, replanTimer = null, wakeLock = null;
+  function startGps() {
+    if (!('geolocation' in navigator)) { msg('This browser has no GPS access.', 'bad'); return; }
+    watchId = navigator.geolocation.watchPosition(onFix, (err) => { $('sGps').textContent = 'GPS error: ' + err.message; },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+    replanTimer = setInterval(replan, 20000);
+    $('btnGps').textContent = 'Stop GPS';
+    $('sGps').textContent = 'waiting for fix…';
+    if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then((w) => (wakeLock = w)).catch(() => {});
+  }
+  function stopGps() {
+    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    clearInterval(replanTimer);
+    watchId = null; replanTimer = null;
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    $('btnGps').textContent = 'Start GPS';
+    $('sGps').textContent = 'GPS off';
+  }
+  function onFix(pos) {
+    const { latitude: lat, longitude: lon, accuracy, speed } = pos.coords;
+    lastFix = { lat, lon, accuracy, speedMph: speed != null ? speed * 2.23694 : null, t: pos.timestamp };
+    if (accuracy > 1500) { $('sGps').textContent = `weak fix ±${Math.round(accuracy)} m, ignored`; return; }
+    const snap = E.snapToRoute(lat, lon);
+    S.gpsOff = snap.offRouteMi;
+    if (snap.offRouteMi > 10) {
+      $('sGps').innerHTML = `<span class="bad">${snap.offRouteMi.toFixed(0)} mi off route, mile not updated</span>`;
+      return;
+    }
+    S.gpsMile = snap.mile;
+    $('sGps').innerHTML = snap.offRouteMi > 2 ? `<span class="warn">${snap.offRouteMi.toFixed(1)} mi off route</span>` : `GPS ±${Math.round(accuracy)} m`;
+    saveState();
+    replan();
+    updateObdSpeedRow();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && watchId != null && 'wakeLock' in navigator && !wakeLock)
+      navigator.wakeLock.request('screen').then((w) => (wakeLock = w)).catch(() => {});
+    if (document.visibilityState === 'hidden') wakeLock = null; // the browser releases it when hidden
+  });
+
+  // ---------- OBD over Web Bluetooth ----------
+  // Common BLE UART services used by ELM327 clones. These are dongle conventions, not Hyundai data.
+  const BLE_SERVICES = [0xfff0, 0xffe0, 0x18f0, 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+  class ElmBle {
+    constructor(onRaw) { this.onRaw = onRaw; this.buf = ''; this.waiter = null; this.chain = Promise.resolve(); }
+    async connect() {
+      this.device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+      this.device.addEventListener('gattserverdisconnected', () => this.onDisconnect && this.onDisconnect());
+      const server = await this.device.gatt.connect();
+      let svc = null;
+      for (const u of BLE_SERVICES) { try { svc = await server.getPrimaryService(u); break; } catch { /* try next */ } }
+      if (!svc) throw new Error('No known ELM327 BLE service on this device');
+      const chars = await svc.getCharacteristics();
+      this.rx = chars.find((c) => c.properties.notify || c.properties.indicate);
+      this.tx = chars.find((c) => c.properties.writeWithoutResponse || c.properties.write);
+      if (!this.rx || !this.tx) throw new Error('Dongle is missing notify/write characteristics');
+      this.rx.addEventListener('characteristicvaluechanged', (e) => {
+        this.buf += new TextDecoder().decode(e.target.value);
+        if (this.buf.includes('>') && this.waiter) { const w = this.waiter; this.waiter = null; w(); }
+      });
+      await this.rx.startNotifications();
+    }
+    // Commands run one at a time; each resolves with the text before the '>' prompt.
+    send(cmd, timeoutMs = 3000) {
+      const run = async () => {
+        this.buf = '';
+        const done = new Promise((res) => {
+          const to = setTimeout(() => { this.waiter = null; res(); }, timeoutMs);
+          this.waiter = () => { clearTimeout(to); res(); };
+        });
+        const bytes = new TextEncoder().encode(cmd + '\r');
+        for (let i = 0; i < bytes.length; i += 20) {
+          const chunk = bytes.slice(i, i + 20);
+          if (this.tx.properties.writeWithoutResponse) await this.tx.writeValueWithoutResponse(chunk);
+          else await this.tx.writeValue(chunk);
+        }
+        await done;
+        const text = this.buf.split('>')[0].trim();
+        this.onRaw(`> ${cmd}\n${text}`);
+        return text;
+      };
+      const p = this.chain.then(run, run);
+      this.chain = p.catch(() => {});
+      return p;
+    }
+    disconnect() { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); }
+  }
+
+  let elm = null, obdTimer = null, obd = {};
+  const rawLines = [];
+  function obdRaw(t) {
+    rawLines.push(`[${new Date().toLocaleTimeString()}] ${t}`);
+    while (rawLines.length > 80) rawLines.shift();
+    $('obdRaw').textContent = rawLines.join('\n');
+  }
+  async function obdConnect() {
+    elm = new ElmBle(obdRaw);
+    elm.onDisconnect = () => { obdStop(); msg('OBD dongle disconnected.', 'warn'); };
+    try {
+      $('btnObd').disabled = true;
+      await elm.connect();
+      // ATZ reset, echo/linefeeds/spaces off, headers on (to reassemble ISO-TP), CAN 11-bit 500 kbaud.
+      await elm.send('ATZ', 4000);
+      for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATSP6']) await elm.send(c);
+      $('btnObdStop').disabled = false;
+      msg('OBD connected. Polling every 5 s.', 'good');
+      await obdPoll();
+      obdTimer = setInterval(obdPoll, 5000);
+    } catch (e) {
+      msg('OBD: ' + e.message, 'bad');
+      obdRaw('ERROR ' + e.message);
+      $('btnObd').disabled = false;
+      elm && elm.disconnect();
+    }
+  }
+  let polling = false;
+  async function obdPoll() {
+    if (polling || !elm) return;
+    polling = true;
+    try {
+      await elm.send('ATSH7E4'); await elm.send('ATCRA7EC');
+      const r1 = OBDPARSE.parseElm(await elm.send('220101'));
+      const r5 = OBDPARSE.parseElm(await elm.send('220105'));
+      await elm.send('ATSH7B3'); await elm.send('ATCRA7BB');
+      const rs = OBDPARSE.parseElm(await elm.send('220100'));
+      const v = { t: Date.now() };
+      const a = r1.frames['7EC'] ? OBDPARSE.decode0101(r1.frames['7EC']) : { err: r1.errors.join('; ') || 'no reply' };
+      const b = r5.frames['7EC'] ? OBDPARSE.decode0105(r5.frames['7EC']) : { err: r5.errors.join('; ') || 'no reply' };
+      const c = rs.frames['7BB'] ? OBDPARSE.decode0100(rs.frames['7BB']) : { err: rs.errors.join('; ') || 'no reply' };
+      Object.assign(v, a.err ? { err0101: a.err } : a, b.err ? { err0105: b.err } : b, c.err ? { err0100: c.err } : c);
+      obd = v;
+      applyObd();
+    } catch (e) {
+      obdRaw('poll error ' + e.message);
+    } finally { polling = false; }
+  }
+  function applyObd() {
+    const warn = OBDPARSE.sanity(obd);
+    if ($('inObdSoc').checked && !warn.length) {
+      if (obd.socDisplay != null) { S.soc = Math.round(obd.socDisplay * 2) / 2; S.socSrc = 'OBD'; $('inSoc').value = S.soc; }
+      if (obd.minC != null && obd.maxC != null) {
+        S.packF = Math.round(E.cToF((obd.minC + obd.maxC) / 2)); S.packSrc = 'OBD avg of min/max'; $('inPackF').value = S.packF;
+      }
+      saveState(); replan();
+    }
+    const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+    const f = (c) => (c == null ? '—' : `${E.cToF(c).toFixed(0)} °F (${c} °C)`);
+    $('obdTable').innerHTML =
+      row('Display SOC (0105 b31)', obd.socDisplay != null ? obd.socDisplay + '%' : esc(obd.err0105 || '—')) +
+      row('BMS SOC (0101 b4)', obd.socBms != null ? obd.socBms + '%' : esc(obd.err0101 || '—')) +
+      row('Pack min / max', obd.minC != null ? `${f(obd.minC)} / ${f(obd.maxC)}` : '—') +
+      row('Pack voltage / current', obd.packV != null ? `${obd.packV.toFixed(1)} V / ${obd.currentA.toFixed(1)} A` : '—') +
+      row('Power', obd.packV != null ? `${((obd.packV * obd.currentA) / 1000).toFixed(1)} kW (negative = charging)` : '—') +
+      `<tr id="obdSpeedRow"></tr>` +
+      (warn.length ? row('<span class="bad">Sanity</span>', `<span class="bad">${esc(warn.join('; '))}. Not used for planning.</span>`) : '');
+    updateObdSpeedRow();
+  }
+  function updateObdSpeedRow() {
+    const r = $('obdSpeedRow');
+    if (!r) return;
+    const o = obd.speedMph != null ? `${obd.speedMph.toFixed(0)} mph` : esc(obd.err0100 || '—');
+    const g = lastFix && lastFix.speedMph != null ? `${lastFix.speedMph.toFixed(0)} mph` : '—';
+    r.innerHTML = `<td>Speed <span class="tag">UNVERIFIED</span></td><td>OBD ${o} · GPS ${g}</td>`;
+  }
+  function obdStop() {
+    clearInterval(obdTimer); obdTimer = null;
+    if (elm) { elm.onDisconnect = null; elm.disconnect(); elm = null; }
+    $('btnObd').disabled = false; $('btnObdStop').disabled = true;
+    if (S.socSrc === 'OBD') { S.socSrc = 'manual'; S.packSrc = 'estimate'; saveState(); replan(); }
+  }
+
+  // ---------- wiring ----------
+  $('inSoc').value = S.soc; $('inSpeed').value = String(S.speed); $('inEffMode').value = S.effMode;
+  $('inPackF').value = S.packF; $('inLeft').value = S.milesLeftOverride ?? ''; $('inAdapter').checked = S.adapter;
+
+  $('inSoc').addEventListener('input', (e) => { S.soc = e.target.value === '' ? NaN : Number(e.target.value); S.socSrc = 'manual'; saveState(); replan(); });
+  $('inSpeed').addEventListener('change', (e) => { S.speed = Number(e.target.value); saveState(); replan(); });
+  $('inEffMode').addEventListener('change', (e) => {
+    S.effMode = e.target.value;
+    if (S.effMode === 'measured' && !S.measuredEff70) msg('No measured efficiency yet. Using central until two points are logged.', 'warn');
+    saveState(); replan();
+  });
+  $('inPackF').addEventListener('input', (e) => { const v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v)) { S.packF = v; S.packSrc = 'manual'; saveState(); replan(); } });
+  $('inLeft').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    S.milesLeftOverride = e.target.value === '' || !Number.isFinite(v) ? null : Math.max(0, Math.min(E.TOTAL_MILES, v));
+    saveState(); replan();
+  });
+  $('btnLeftClear').addEventListener('click', () => { S.milesLeftOverride = null; $('inLeft').value = ''; saveState(); replan(); });
+  $('inAdapter').addEventListener('change', (e) => { S.adapter = e.target.checked; saveState(); replan(); });
+  $('chargerChecks').addEventListener('change', (e) => {
+    const id = e.target.dataset.stop; if (!id) return;
+    S.working[id] = e.target.checked; saveState(); replan();
+  });
+  $('btnGps').addEventListener('click', () => (watchId == null ? startGps() : stopGps()));
+
+  $('btnLog').addEventListener('click', () => {
+    const p = addLog('point');
+    if (!p) return;
+    const r = E.effFromLastTwo(LOG);
+    if (r.ok) {
+      S.measuredEff70 = r.eff / E.speedFactor(p.speedSet);
+      if (S.effMode !== 'measured') { S.effMode = 'measured'; $('inEffMode').value = 'measured'; }
+      msg(`Logged mile ${p.mile}, ${p.soc}%. Last ${r.dMi.toFixed(0)} mi: ${r.eff.toFixed(2)} mi/kWh.`, 'good');
+    } else msg(`Logged mile ${p.mile}, ${p.soc}%. Efficiency not updated: ${r.why}.`);
+    saveState(); replan(); renderHistory();
+  });
+  $('btnReached').addEventListener('click', () => {
+    const s = chargerForQuick();
+    S.manualMile = s.mile; S.gpsMile = null; S.milesLeftOverride = null; $('inLeft').value = '';
+    const p = addLog('arrive', { stop: s.name });
+    if (!p) return;
+    saveState(); replan(); renderHistory();
+    const L = lastPlan && lastPlan.best && lastPlan.best.legs.find((x) => x.stop.id === s.id);
+    msg(`Arrived at ${s.name} with ${p.soc}%.` + (L ? ` Charge to ${L.targetSoc}% (about ${fmtMin(L.chargeMin)}).` : ''), 'good');
+  });
+  $('btnDepart').addEventListener('click', () => {
+    const last = [...LOG].reverse().find((p) => p.event === 'arrive');
+    const p = addLog('depart', { stop: last ? last.stop : '' });
+    if (!p) return;
+    renderHistory();
+    msg(`Left ${p.stop || 'charger'} with ${p.soc}%. Update SOC first if you haven't.`, 'good');
+  });
+  $('btnExport').addEventListener('click', () => (LOG.length ? exportCSV() : msg('Nothing to export.')));
+  $('btnClear').addEventListener('click', () => {
+    if (!LOG.length) return;
+    if (!confirm(`Delete all ${LOG.length} logged entries? Export a CSV first if you want to keep them.`)) return;
+    LOG = []; saveLog(); S.measuredEff70 = null; if (S.effMode === 'measured') { S.effMode = 'central'; $('inEffMode').value = 'central'; }
+    saveState(); renderHistory(); replan(); msg('Log cleared.');
+  });
+
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    for (const t of ['plan', 'history', 'chargers', 'obd']) $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab);
+    if (b.dataset.tab === 'history') renderHistory();
+  }));
+
+  const hasBt = 'bluetooth' in navigator;
+  $('obdSupport').innerHTML = hasBt
+    ? 'Web Bluetooth is available. Plug in the ELM327 BLE dongle and switch the car on. Classic-Bluetooth (non-BLE) dongles will not show up.'
+    : '<span class="warn">This browser has no Web Bluetooth. Use Chrome on Android. iPhone browsers and Firefox do not support it.</span>';
+  $('btnObd').disabled = !hasBt;
+  $('btnObd').addEventListener('click', obdConnect);
+  $('btnObdStop').addEventListener('click', obdStop);
+
+  renderChargers();
+  renderHistory();
+  replan();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+</script>
+</body>
+</html>
