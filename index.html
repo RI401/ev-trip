@@ -140,6 +140,8 @@
       <button id="btnObd" class="flex primary">Connect dongle</button>
       <button id="btnObdStop" class="flex" disabled>Disconnect</button>
     </div>
+    <div class="row"><button id="btnObd2" class="flex">Other search (if the list was empty)</button></div>
+    <div id="obdStatus" style="margin:6px 0"></div>
     <div class="row"><label><input type="checkbox" id="inObdSoc" checked> Use OBD SOC and pack temp in the plan</label></div>
     <table id="obdTable"></table>
     <div class="muted" style="margin-top:8px">
@@ -755,15 +757,24 @@ const OBDPARSE = (() => {
   // ---------- OBD over Web Bluetooth ----------
   // Common BLE UART services used by ELM327 clones. These are dongle conventions, not Hyundai data.
   const BLE_SERVICES = [0xfff0, 0xffe0, 0x18f0, 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+  // Names that common BLE OBD dongles advertise, used only by "Other search".
+  const BLE_NAME_PREFIXES = ['OBD', 'obd', 'IOS-Vlink', 'Android-Vlink', 'vLinker', 'VLINK', 'V-LINK', 'Vgate', 'VEEPEAK', 'Veepeak', 'OBDLink', 'ELM', 'KONNWEI', 'Carista', 'BlueDriver'];
   class ElmBle {
     constructor(onRaw) { this.onRaw = onRaw; this.buf = ''; this.waiter = null; this.chain = Promise.resolve(); }
-    async connect() {
-      this.device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    // mode 'all': list every nearby device. mode 'filtered': list only devices advertising a known
+    // OBD service or a common OBD dongle name (some iPhone BLE browsers list nothing for 'all').
+    async connect(mode = 'all') {
+      const opts = mode === 'all'
+        ? { acceptAllDevices: true, optionalServices: BLE_SERVICES }
+        : { filters: [...BLE_SERVICES.map((s) => ({ services: [s] })), ...BLE_NAME_PREFIXES.map((p) => ({ namePrefix: p }))], optionalServices: BLE_SERVICES };
+      this.device = await navigator.bluetooth.requestDevice(opts);
+      this.onStatus && this.onStatus(`Picked "${this.device.name || 'unnamed device'}". Connecting…`);
       this.device.addEventListener('gattserverdisconnected', () => this.onDisconnect && this.onDisconnect());
       const server = await this.device.gatt.connect();
       let svc = null;
       for (const u of BLE_SERVICES) { try { svc = await server.getPrimaryService(u); break; } catch { /* try next */ } }
-      if (!svc) throw new Error('No known ELM327 BLE service on this device');
+      if (!svc) throw new Error(`Connected to "${this.device.name || 'device'}", but it has none of the OBD data services this app knows. It may be the wrong device in the list, or a dongle model this app does not support yet.`);
+      this.onStatus && this.onStatus('Connected. Setting up the dongle…');
       const chars = await svc.getCharacteristics();
       this.rx = chars.find((c) => c.properties.notify || c.properties.indicate);
       this.tx = chars.find((c) => c.properties.writeWithoutResponse || c.properties.write);
@@ -807,25 +818,52 @@ const OBDPARSE = (() => {
     while (rawLines.length > 80) rawLines.shift();
     $('obdRaw').textContent = rawLines.join('\n');
   }
-  async function obdConnect() {
+  // Status shown inside the OBD tab, in plain words, so problems are visible where the button is.
+  function obdStatus(text, cls = '') { $('obdStatus').className = cls; $('obdStatus').textContent = text; obdRaw(text); }
+  function explainBtError(e) {
+    const m = (e && e.message) || String(e);
+    if (e && e.name === 'NotFoundError') {
+      return /cancel/i.test(m)
+        ? 'The device list was closed without picking a dongle. If the list was empty, try "Other search", and check the tips below.'
+        : 'No dongle found. Check the tips below, then try again or try "Other search".';
+    }
+    if (e && (e.name === 'SecurityError' || e.name === 'NotAllowedError')) return 'Bluetooth permission was refused. In iPhone Settings → Bluefy, turn Bluetooth on, then try again.';
+    if (e && e.name === 'NetworkError') return 'The dongle stopped responding while connecting. Unplug it for 10 seconds, plug it back in, and try again.';
+    if (e && e.name === 'TypeError' && /acceptAllDevices|filters/i.test(m)) return 'This browser does not support that kind of search. Try the other search button.';
+    return m;
+  }
+  const BT_TIPS = 'Tips: car switched on (Ready). Car Scanner fully closed (swipe it away), since the dongle only takes one connection. ' +
+    'Unplug the dongle for 10 s and plug it back in. iPhone Settings → Bluefy → Bluetooth must be on.';
+
+  function obdConnect(mode) {
+    // Check support at tap time (some browsers add Bluetooth support after the page loads),
+    // and call requestDevice right away, inside the tap, or the browser refuses to show the list.
+    if (!navigator.bluetooth || !navigator.bluetooth.requestDevice) {
+      obdStatus('This browser has no Bluetooth access. On iPhone, open this page in the Bluefy app, not Safari or the home-screen icon.', 'bad');
+      return;
+    }
+    if (elm) obdStop();
     elm = new ElmBle(obdRaw);
-    elm.onDisconnect = () => { obdStop(); msg('OBD dongle disconnected.', 'warn'); };
-    try {
-      $('btnObd').disabled = true;
-      await elm.connect();
+    elm.onStatus = (t) => obdStatus(t);
+    elm.onDisconnect = () => { obdStop(); obdStatus('Dongle disconnected.', 'warn'); };
+    $('btnObd').disabled = true; $('btnObd2').disabled = true;
+    obdStatus(mode === 'all' ? 'Opening the device list…' : 'Opening the device list (OBD dongles only)…');
+    let p;
+    try { p = elm.connect(mode); } catch (e) { p = Promise.reject(e); }
+    p.then(async () => {
       // ATZ reset, echo/linefeeds/spaces off, headers on (to reassemble ISO-TP), CAN 11-bit 500 kbaud.
-      await elm.send('ATZ', 4000);
+      const id = await elm.send('ATZ', 4000);
+      if (!id) throw new Error('The dongle did not answer. It may be asleep: unplug it for 10 s, plug it back in, and try again.');
       for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATSP6']) await elm.send(c);
       $('btnObdStop').disabled = false;
-      msg('OBD connected. Polling every 5 s.', 'good');
+      obdStatus(`Dongle connected (${id.replace(/\s+/g, ' ').trim()}). Reading the car every 5 s…`, 'good');
       await obdPoll();
       obdTimer = setInterval(obdPoll, 5000);
-    } catch (e) {
-      msg('OBD: ' + e.message, 'bad');
-      obdRaw('ERROR ' + e.message);
-      $('btnObd').disabled = false;
-      elm && elm.disconnect();
-    }
+    }).catch((e) => {
+      obdStatus(explainBtError(e) + ' ' + BT_TIPS, 'bad');
+      $('btnObd').disabled = false; $('btnObd2').disabled = false;
+      if (elm) { elm.onDisconnect = null; elm.disconnect(); elm = null; }
+    });
   }
   let polling = false;
   async function obdPoll() {
@@ -879,7 +917,7 @@ const OBDPARSE = (() => {
   function obdStop() {
     clearInterval(obdTimer); obdTimer = null;
     if (elm) { elm.onDisconnect = null; elm.disconnect(); elm = null; }
-    $('btnObd').disabled = false; $('btnObdStop').disabled = true;
+    $('btnObd').disabled = false; $('btnObd2').disabled = false; $('btnObdStop').disabled = true;
     if (S.socSrc === 'OBD') { S.socSrc = 'manual'; S.packSrc = 'estimate'; saveState(); replan(); }
   }
 
@@ -949,12 +987,19 @@ const OBDPARSE = (() => {
     if (b.dataset.tab === 'history') renderHistory();
   }));
 
-  const hasBt = 'bluetooth' in navigator;
-  $('obdSupport').innerHTML = hasBt
-    ? 'Web Bluetooth is available. Plug in the BLE dongle and switch the car on. Fully close Car Scanner or any other OBD app first: the dongle accepts only one connection at a time.'
-    : '<span class="warn">This browser has no Web Bluetooth. On iPhone, install the free <b>Bluefy – Web BLE Browser</b> app and open this page in it. On Android, use Chrome. Wi-Fi dongles cannot work from a web page.</span>';
-  $('btnObd').disabled = !hasBt;
-  $('btnObd').addEventListener('click', obdConnect);
+  // Do not disable the Connect button from a load-time check: some iPhone BLE browsers (Bluefy)
+  // add navigator.bluetooth after the page script runs. The tap handler checks again.
+  function showBtSupport() {
+    const hasBt = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+    $('obdSupport').innerHTML = hasBt
+      ? 'Bluetooth is available. Switch the car on and fully close Car Scanner first: the dongle accepts only one connection at a time.'
+      : '<span class="warn">No Bluetooth access in this browser yet. On iPhone, open this page in the free <b>Bluefy – Web BLE Browser</b> app (not Safari or the home-screen icon). On Android, use Chrome. Wi-Fi dongles cannot work from a web page.</span>';
+    return hasBt;
+  }
+  showBtSupport();
+  setTimeout(showBtSupport, 1500);
+  $('btnObd').addEventListener('click', () => obdConnect('all'));
+  $('btnObd2').addEventListener('click', () => obdConnect('filtered'));
   $('btnObdStop').addEventListener('click', obdStop);
 
   renderChargers();

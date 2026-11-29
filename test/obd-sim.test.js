@@ -1,0 +1,144 @@
+// Runs the real page in jsdom with a simulated ELM327 BLE dongle.
+// Needs jsdom:  npm i jsdom   then:  node test/obd-sim.test.js
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { JSDOM } = require('jsdom');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- fake dongle: answers ELM327 commands like a real one, with ISO-TP frames and headers on ----
+function frames(id, payload) {
+  const h = (b) => b.toString(16).toUpperCase().padStart(2, '0');
+  const out = [[0x10 | (payload.length >> 8), payload.length & 0xff, ...payload.slice(0, 6)]];
+  for (let i = 6, sn = 1; i < payload.length; i += 7, sn++) {
+    const part = payload.slice(i, i + 7); while (part.length < 7) part.push(0xaa);
+    out.push([0x20 | (sn & 15), ...part]);
+  }
+  return out.map((l) => id + l.map(h).join('')).join('\r');
+}
+function carPayload(pid) {
+  if (pid === '220101') { const d = new Array(60).fill(0); d[4] = 150; d[10] = 0xfb; d[11] = 0x2e; d[12] = 0x1b; d[13] = 0x64; d[14] = 12; d[15] = 0xfd; return frames('7EC', [0x62, 1, 1, ...d]); }
+  if (pid === '220105') { const d = new Array(46).fill(0); d[31] = 152; d[25] = 3; d[26] = 0xe8; return frames('7EC', [0x62, 1, 5, ...d]); }
+  if (pid === '220100') { const d = new Array(32).fill(0); d[29] = 105; return frames('7BB', [0x62, 1, 0, ...d]); }
+  return 'NO DATA';
+}
+function fakeBluetooth({ fail } = {}) {
+  const calls = [];
+  let listener = null, header = '7E4';
+  const reply = (txt) => setTimeout(() => {
+    const bytes = new TextEncoder().encode(txt + '\r\r>');
+    for (let i = 0; i < bytes.length; i += 20) {
+      const v = new DataView(bytes.slice(i, i + 20).buffer);
+      listener && listener({ target: { value: v } });
+    }
+  }, 5);
+  const ch = {
+    properties: { notify: true, write: true, writeWithoutResponse: true },
+    addEventListener: (t, f) => { if (t === 'characteristicvaluechanged') listener = f; },
+    startNotifications: async () => ch,
+    writeValueWithoutResponse: async (chunk) => {
+      const cmd = new TextDecoder().decode(chunk).trim();
+      calls.push(cmd);
+      if (cmd === 'ATZ') return reply('\r\rELM327 v1.5');
+      if (cmd.startsWith('ATSH')) header = cmd.slice(4);
+      if (cmd.startsWith('AT')) return reply('OK');
+      return reply(carPayload(cmd));
+    },
+  };
+  const device = {
+    name: 'IOS-Vlink',
+    addEventListener() {},
+    gatt: {
+      connected: true,
+      connect: async () => ({
+        getPrimaryService: async (u) => { if (u === 0xffe0) return { getCharacteristics: async () => [ch] }; throw new Error('NotFoundError'); },
+      }),
+      disconnect() { this.connected = false; },
+    },
+  };
+  return {
+    calls,
+    bt: {
+      requestDevice: async (opts) => {
+        calls.push('requestDevice:' + (opts.acceptAllDevices ? 'all' : 'filtered'));
+        if (fail) { const e = new Error('User cancelled the requestDevice() chooser.'); e.name = 'NotFoundError'; throw e; }
+        return device;
+      },
+    },
+  };
+}
+
+async function load({ bt, addLate } = {}) {
+  const dom = new JSDOM(html, {
+    url: 'https://example.test/ev-trip/', runScripts: 'dangerously', pretendToBeVisual: true,
+    beforeParse(w) {
+      w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.DataView = DataView;
+      if (bt && !addLate) Object.defineProperty(w.navigator, 'bluetooth', { value: bt, configurable: true });
+    },
+  });
+  const w = dom.window;
+  if (bt && addLate) Object.defineProperty(w.navigator, 'bluetooth', { value: bt, configurable: true });
+  w.document.querySelector('[data-tab="obd"]').click();
+  return w;
+}
+
+let pass = 0, fail = 0;
+async function test(name, fn) {
+  try { await fn(); pass++; console.log('  ok  ' + name); }
+  catch (e) { fail++; console.log('  FAIL ' + name + '\n       ' + e.message); }
+}
+
+(async () => {
+  console.log('OBD connect flow (simulated dongle)');
+  await test('Bluetooth added after page load (Bluefy-style): button still works and data flows', async () => {
+    const f = fakeBluetooth();
+    const w = await load({ bt: f.bt, addLate: true });
+    const $ = (id) => w.document.getElementById(id);
+    assert.ok(!$('btnObd').disabled, 'Connect button is disabled');
+    $('btnObd').click();
+    await wait(600);
+    assert.strictEqual(f.calls[0], 'requestDevice:all');
+    assert.ok(f.calls.includes('ATZ') && f.calls.includes('220101') && f.calls.includes('220105') && f.calls.includes('220100'), f.calls.join(','));
+    assert.match($('obdStatus').textContent, /Dongle connected \(ELM327 v1\.5\)/);
+    assert.match($('obdTable').textContent, /76%/);         // display SOC
+    assert.match($('obdTable').textContent, /75%/);         // BMS SOC
+    assert.match($('obdTable').textContent, /701\.2 V/);
+    assert.strictEqual($('inSoc').value, '76', 'SOC box not filled from OBD');
+    assert.strictEqual($('inPackF').value, '40', 'pack temp not filled (avg of -3 and 12 C = 40 F)');
+    assert.strictEqual($('sSocSrc').textContent, 'OBD');
+    $('btnObdStop').click();
+    assert.ok(!$('btnObd').disabled && !$('btnObd2').disabled);
+    w.close();
+  });
+  await test('"Other search" uses name/service filters', async () => {
+    const f = fakeBluetooth();
+    const w = await load({ bt: f.bt });
+    w.document.getElementById('btnObd2').click();
+    await wait(600);
+    assert.strictEqual(f.calls[0], 'requestDevice:filtered');
+    assert.match(w.document.getElementById('obdStatus').textContent, /connected/);
+    w.close();
+  });
+  await test('empty/cancelled list shows a plain message in the OBD tab and re-enables buttons', async () => {
+    const f = fakeBluetooth({ fail: true });
+    const w = await load({ bt: f.bt });
+    const $ = (id) => w.document.getElementById(id);
+    $('btnObd').click();
+    await wait(100);
+    assert.match($('obdStatus').textContent, /closed without picking a dongle/);
+    assert.match($('obdStatus').textContent, /Car Scanner fully closed/);
+    assert.ok(!$('btnObd').disabled && !$('btnObd2').disabled);
+    w.close();
+  });
+  await test('no Bluetooth at all: tap explains to use Bluefy', async () => {
+    const w = await load({});
+    const $ = (id) => w.document.getElementById(id);
+    $('btnObd').click();
+    assert.match($('obdStatus').textContent, /Bluefy/);
+    w.close();
+  });
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})();
