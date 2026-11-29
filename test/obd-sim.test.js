@@ -35,6 +35,7 @@ function fakeBluetooth({ fail } = {}) {
     }
   }, 5);
   const ch = {
+    uuid: '0000ffe1-0000-1000-8000-00805f9b34fb',
     properties: { notify: true, write: true, writeWithoutResponse: true },
     addEventListener: (t, f) => { if (t === 'characteristicvaluechanged') listener = f; },
     startNotifications: async () => ch,
@@ -53,7 +54,7 @@ function fakeBluetooth({ fail } = {}) {
     gatt: {
       connected: true,
       connect: async () => ({
-        getPrimaryService: async (u) => { if (u === 0xffe0) return { getCharacteristics: async () => [ch] }; throw new Error('NotFoundError'); },
+        getPrimaryService: async (u) => { if (u === '0000ffe0-0000-1000-8000-00805f9b34fb') return { uuid: u, getCharacteristics: async () => [ch] }; throw new Error('NotFoundError'); },
       }),
       disconnect() { this.connected = false; },
     },
@@ -63,7 +64,10 @@ function fakeBluetooth({ fail } = {}) {
     bt: {
       requestDevice: async (opts) => {
         calls.push('requestDevice:' + (opts.acceptAllDevices ? 'all' : 'filtered'));
+        if (fail === 'bare2') throw 2;
         if (fail) { const e = new Error('User cancelled the requestDevice() chooser.'); e.name = 'NotFoundError'; throw e; }
+        const bad = [...(opts.optionalServices || []), ...((opts.filters || []).flatMap((x) => x.services || []))].filter((u) => typeof u !== 'string' || u !== u.toLowerCase() || u.length !== 36);
+        if (bad.length) throw 2; // behave like a strict browser that rejects short/numeric UUIDs
         return device;
       },
     },
@@ -130,6 +134,27 @@ async function test(name, fn) {
     assert.match($('obdStatus').textContent, /closed without picking a dongle/);
     assert.match($('obdStatus').textContent, /Car Scanner fully closed/);
     assert.ok(!$('btnObd').disabled && !$('btnObd2').disabled);
+    w.close();
+  });
+  await test('browser rejects with a bare number: message names the step and the code', async () => {
+    const f = fakeBluetooth({ fail: 'bare2' });
+    const w = await load({ bt: f.bt });
+    const $ = (id) => w.document.getElementById(id);
+    $('btnObd').click();
+    await wait(100);
+    assert.match($('obdStatus').textContent, /^Failed at "open device list" \(code 2\)\./);
+    assert.match($('obdRaw').textContent, /step: open device list/);
+    w.close();
+  });
+  await test('raw log lists the services tried and the channels found', async () => {
+    const f = fakeBluetooth();
+    const w = await load({ bt: f.bt });
+    w.document.getElementById('btnObd').click();
+    await wait(600);
+    const raw = w.document.getElementById('obdRaw').textContent;
+    assert.match(raw, /services tried: fff0:/);
+    assert.match(raw, /using service 0000ffe0/);
+    assert.match(raw, /channels: ffe1\[notify\/write\/writeWithoutResponse\]/);
     w.close();
   });
   await test('no Bluetooth at all: tap explains to use Bluefy', async () => {
