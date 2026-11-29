@@ -8,6 +8,9 @@ A live charging planner for a winter drive in a 2022 Ioniq 5 RWD Long Range on I
 
 - `index.html` holds the whole app. The model sits between `/*ENGINE-START*/` and `/*ENGINE-END*/`, and the OBD parser between `/*OBDPARSE-START*/` and `/*OBDPARSE-END*/`.
 - `test/engine.test.js` runs those blocks in Node: `node test/engine.test.js`.
+- `test/ui.test.js` and `test/obd-sim.test.js` run the whole page in jsdom (`npm i jsdom` first).
+- Return trip: the **Back to Wausau** switch reverses the route and chargers.
+- Exact start and destination addresses are typed into the app and saved only on the phone (localStorage). They are never in this repo.
 
 ## Model assumptions to check
 - **Charge curve:** the 12 kW values are spaced evenly over 0–100% SOC (about 9.1% apart).

@@ -164,6 +164,74 @@ test('efficiency from last two points, with guards', () => {
   assert.ok(!E.effFromLastTwo([{ mile: 0, soc: 50 }]).ok);
 });
 
+console.log('Return trip and door-to-door ends');
+const all4 = { madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: false };
+test('outbound geometry with no extras matches the plain route', () => {
+  const g = E.tripGeometry({ dir: 'out' });
+  assert.strictEqual(g.total, 328);
+  assert.deepStrictEqual(Array.from(g.stops.map((s) => s.mile)), [137, 170, 228, 228]);
+  near(g.toTrip(170), 170, 0);
+});
+test('return geometry mirrors stops: Rochelle 100, Janesville 158, Madison 191', () => {
+  const g = E.tripGeometry({ dir: 'back' });
+  assert.strictEqual(g.from, 'Metamora'); assert.strictEqual(g.to, 'Wausau');
+  const m = Object.fromEntries(g.stops.map((s) => [s.id, s.mile]));
+  near(m.rochelle_pilot, 100, 0); near(m.janesville, 158, 0); near(m.madison, 191, 0);
+  assert.ok(g.stops.every((s, i) => i === 0 || s.mile >= g.stops[i - 1].mile), 'stops in trip order');
+});
+test('extras: outbound adds Wausau extra at the start and Metamora extra at the end', () => {
+  const g = E.tripGeometry({ dir: 'out', wausauExtra: 6, metamoraExtra: 4 });
+  assert.strictEqual(g.total, 338); near(g.toTrip(0), 6, 0); near(g.toTrip(328), 334, 0);
+  near(g.stops.find((s) => s.id === 'janesville').mile, 176, 0);
+});
+test('extras: return starts with the Metamora extra', () => {
+  const g = E.tripGeometry({ dir: 'back', wausauExtra: 6, metamoraExtra: 4 });
+  assert.strictEqual(g.total, 338); near(g.toTrip(328), 4, 0); near(g.toTrip(0), 332, 0);
+});
+test('return plan from 100% at Metamora is feasible, keeps the floor, and stops in return order', () => {
+  const g = E.tripGeometry({ dir: 'back' });
+  const r = E.optimize({ mile: 0, soc: 100, packC: 5, eff70: 2.6, speed: 70, enabled: all4, total: g.total, stops: g.stops });
+  assert.ok(r.feasible);
+  assert.ok(r.best.arriveSoc >= 10 - 1e-9);
+  for (let i = 1; i < r.best.legs.length; i++) assert.ok(r.best.legs[i].stop.mile > r.best.legs[i - 1].stop.mile);
+  for (const L of r.best.legs) assert.ok(L.arriveSoc >= 10 - 1e-9);
+});
+test('return: by symmetry, the same chargers in reverse cost about the same as outbound', () => {
+  const go = E.optimize({ ...base, enabled: all4 });
+  const g = E.tripGeometry({ dir: 'back' });
+  const back = E.optimize({ mile: 0, soc: 100, packC: 5, eff70: 2.6, speed: 70, enabled: all4, total: g.total, stops: g.stops });
+  assert.ok(Math.abs(go.totalMin - back.totalMin) < 15, `${go.totalMin} vs ${back.totalMin}`);
+});
+test('GPS on the route maps to trip miles in both directions', () => {
+  const jv = E.snapToRoute(42.72, -89.0);
+  near(E.tripMileFromSnap(jv, E.tripGeometry({ dir: 'out', wausauExtra: 5 })), 175, 0.01);
+  near(E.tripMileFromSnap(jv, E.tripGeometry({ dir: 'back', metamoraExtra: 5 })), 163, 0.01);
+});
+test('GPS before the route start counts down the extra miles, capped at 0', () => {
+  const g = E.tripGeometry({ dir: 'out', wausauExtra: 8 });
+  const s1 = E.snapToRoute(44.92 + 4 / 69.055, -89.65);    // 4 mi north of the route start
+  assert.ok(s1.seg === 0 && s1.t === 0);
+  near(E.tripMileFromSnap(s1, g), 8 - 4 * 1.25, 0.05);
+  const s2 = E.snapToRoute(44.92 + 9 / 69.055, -89.65);    // farther than the extra
+  near(E.tripMileFromSnap(s2, g), 0, 1e-9);
+});
+test('GPS past the route end counts up toward the destination, capped at total', () => {
+  const g = E.tripGeometry({ dir: 'out', metamoraExtra: 3 });
+  const s = E.snapToRoute(40.79, -89.36 - 2 / (69.172 * Math.cos(40.79 * Math.PI / 180)));  // 2 mi west of the end
+  assert.ok(s.t === 1, 'snapped to end');
+  near(E.tripMileFromSnap(s, g), 328 + 2.5, 0.05);
+  const far = E.snapToRoute(40.79, -89.5);
+  near(E.tripMileFromSnap(far, g), 331, 1e-9);
+});
+test('return: Wausau end is the destination end', () => {
+  const g = E.tripGeometry({ dir: 'back', wausauExtra: 6 });
+  const s = E.snapToRoute(44.92 + 2 / 69.055, -89.65);
+  near(E.tripMileFromSnap(s, g), 328 + 2.5, 0.05);
+});
+test('efficiency is not computed across a direction change', () => {
+  assert.ok(!E.effFromLastTwo([{ mile: 300, soc: 30, dir: 'out' }, { mile: 320, soc: 20, dir: 'back' }]).ok);
+});
+
 console.log('OBD parsing');
 // Build a fake ELM327 ATH1/ATS0 multi-frame reply for a payload.
 function elmFrames(id, payload, spaces = false) {

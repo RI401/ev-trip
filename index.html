@@ -45,13 +45,21 @@
   .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--warn); color: var(--warn); margin-left: 4px; }
   pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #0b1220; padding: 8px; border-radius: 8px; max-height: 240px; overflow: auto; }
   label { user-select: none; }
+  .seg button.on { background: var(--accent); color: #062b1c; font-weight: 700; border: none; }
+  a.btnlink { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 10px;
+    background: var(--btn); border: 1px solid var(--line); color: var(--accent); text-decoration: none; }
+  input[type=text] { margin-top: 4px; }
 </style>
 </head>
 <body>
-<h1>EV Trip: Wausau → Metamora <span class="muted" id="ver"></span></h1>
+<h1><span id="title">EV Trip: Wausau → Metamora</span> <span class="muted" id="ver"></span></h1>
 
 <!-- ===== Status (always visible) ===== -->
 <div class="card">
+  <div class="row seg">
+    <button id="dirOut" class="flex">To Metamora</button>
+    <button id="dirBack" class="flex">Back to Wausau</button>
+  </div>
   <div class="grid3">
     <div><div class="lbl">Mile</div><div class="big" id="sMile">0</div><div class="muted" id="sMileSrc">manual</div></div>
     <div><div class="lbl">SOC</div><div class="big" id="sSoc">—</div><div class="muted" id="sSocSrc">manual</div></div>
@@ -75,6 +83,7 @@
   <div class="card">
     <h2>Plan <span class="muted" id="planTime"></span></h2>
     <div id="plan"></div>
+    <div class="row" id="navRow"></div>
   </div>
   <div class="card">
     <h2>Speed vs total time</h2>
@@ -103,6 +112,19 @@
       <input id="inLeft" type="number" inputmode="decimal" step="1" placeholder="none">
       <button id="btnLeftClear">Clear</button></div>
     <div class="muted">Use the override when GPS is wrong or off. It stays in effect until you clear it.</div>
+    <h2 style="margin-top:12px">Exact start and destination</h2>
+    <div class="muted">Saved on this phone only. Never put in the app's public code. Only sent to Apple Maps when you tap a Maps button.</div>
+    <div class="row"><label class="muted" style="width:100%">Wausau-end address
+      <input id="inWAddr" type="text" autocomplete="street-address" placeholder="street, city" style="width:100%"></label></div>
+    <div class="row"><label class="muted">Extra miles to/from I-39</label>
+      <input id="inWExtra" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0">
+      <a id="lnkWMiles" class="btnlink" target="_blank" rel="noopener">Check miles in Maps</a></div>
+    <div class="row"><label class="muted" style="width:100%">Metamora-end address
+      <input id="inMAddr" type="text" autocomplete="street-address" placeholder="street, city" style="width:100%"></label></div>
+    <div class="row"><label class="muted">Extra miles past route end</label>
+      <input id="inMExtra" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0">
+      <a id="lnkMMiles" class="btnlink" target="_blank" rel="noopener">Check miles in Maps</a></div>
+    <div class="muted">The Maps button shows driving directions between your address and the end of the app's route. Type the distance Maps shows into the extra-miles box.</div>
     <h2 style="margin-top:12px">Chargers working?</h2>
     <div id="chargerChecks"></div>
     <div class="row"><label><input type="checkbox" id="inAdapter"> NACS adapter on board (needed for Tesla)</label></div>
@@ -330,7 +352,8 @@ const ENGINE = (() => {
   // Tries every set of stops (in route order, one per location) and every charge-to target in 2% steps.
   // Minimizes charging time plus per-stop overhead. Driving time is the same for every plan at a given speed.
   // Every stop starts with the same pack temp; heat left over from an earlier stop is ignored (conservative).
-  function optimize({ mile, soc, packC, eff70, speed, enabled, floor = ARRIVAL_FLOOR }) {
+  // `mile` and each stop's `mile` are trip miles (0 = trip start); `total` is the trip length.
+  function optimize({ mile, soc, packC, eff70, speed, enabled, floor = ARRIVAL_FLOOR, total = TOTAL_MILES, stops = STOPS }) {
     const eff = eff70 * speedFactor(speed);
     const spm = socPerMile(eff);
     const memo = new Map();
@@ -339,7 +362,7 @@ const ENGINE = (() => {
       if (!memo.has(k)) memo.set(k, chargeMinutes(a, t, packC, cap));
       return memo.get(k);
     };
-    const cands = STOPS.filter((s) => enabled[s.id] === true && s.mile >= mile - 0.5 && s.mile < TOTAL_MILES);
+    const cands = stops.filter((s) => enabled[s.id] === true && s.mile >= mile - 0.5 && s.mile < total).sort((a, b) => a.mile - b.mile);
     const plans = [];
     for (let mask = 0; mask < 1 << cands.length; mask++) {
       const seq = cands.filter((_, i) => (mask >> i) & 1);
@@ -348,7 +371,7 @@ const ENGINE = (() => {
       const legs = [];
       const rec = (k, curMile, curSoc, acc) => {
         if (k === seq.length) {
-          const arr = curSoc - (TOTAL_MILES - curMile) * spm;
+          const arr = curSoc - (total - curMile) * spm;
           if (arr < floor - 1e-9) return;
           if (!best || acc < best.stopMin) best = { legs: legs.slice(), stopMin: acc, arriveSoc: arr };
           return;
@@ -356,7 +379,7 @@ const ENGINE = (() => {
         const s = seq[k];
         const a = curSoc - Math.max(0, s.mile - curMile) * spm;
         if (a < floor - 1e-9) return;
-        const need = floor + (TOTAL_MILES - s.mile) * spm;
+        const need = floor + (total - s.mile) * spm;
         const maxT = Math.min(100, Math.ceil(need / SOC_STEP - 1e-9) * SOC_STEP);
         const minT = Math.floor(a / SOC_STEP + 1e-9) * SOC_STEP + SOC_STEP;
         for (let t = minT; t <= maxT; t += SOC_STEP) {
@@ -372,11 +395,50 @@ const ENGINE = (() => {
       if (best) plans.push(best);
     }
     plans.sort((x, y) => x.stopMin - y.stopMin);
-    const driveMin = (Math.max(0, TOTAL_MILES - mile) / speed) * 60;
+    const driveMin = (Math.max(0, total - mile) / speed) * 60;
     return {
       feasible: plans.length > 0, best: plans[0] || null, plans, driveMin, eff, spm, floor,
       totalMin: plans[0] ? plans[0].stopMin + driveMin : null,
     };
+  }
+
+
+  // ---------- trip direction and door-to-door ends ----------
+  // Route miles run 0 (Wausau end of I-39) → 328 (Metamora). A trip adds the user's own extra miles
+  // at each end (home address → route start, route end → destination). Trip miles start at 0 at the
+  // trip's origin. dir 'out' = Wausau → Metamora, 'back' = Metamora → Wausau.
+  const PLACES = [
+    { name: 'Stevens Point', mile: 32 }, { name: 'Portage', mile: 105 }, { name: 'Madison', mile: 137 },
+    { name: 'Janesville', mile: 170 }, { name: 'Rochelle', mile: 228 },
+  ];
+  function tripGeometry({ dir = 'out', wausauExtra = 0, metamoraExtra = 0 } = {}) {
+    const wx = Math.max(0, Number(wausauExtra) || 0), mx = Math.max(0, Number(metamoraExtra) || 0);
+    const out = dir !== 'back';
+    const startExtra = out ? wx : mx, endExtra = out ? mx : wx;
+    const toTrip = (routeMile) => startExtra + (out ? routeMile : TOTAL_MILES - routeMile);
+    const total = startExtra + TOTAL_MILES + endExtra;
+    return {
+      dir: out ? 'out' : 'back', total, startExtra, endExtra, toTrip,
+      from: out ? 'Wausau' : 'Metamora', to: out ? 'Metamora' : 'Wausau',
+      stops: STOPS.map((s) => ({ ...s, routeMile: s.mile, mile: toTrip(s.mile) })).sort((a, b) => a.mile - b.mile),
+      places: PLACES.map((p) => ({ ...p, routeMile: p.mile, mile: toTrip(p.mile) })).sort((a, b) => a.mile - b.mile),
+    };
+  }
+  // Trip mile for a GPS fix. On the route it is exact. Past either end of the route (on the way to or
+  // from an address), progress is estimated from the straight-line distance to that end × 1.25 road factor,
+  // capped at the extra miles the user entered for that end.
+  const ROAD_FACTOR = 1.25;
+  function tripMileFromSnap(snap, geo) {
+    if (!snap) return null;
+    const last = ROUTE.length - 2;
+    const atWausauEnd = snap.seg === 0 && snap.t === 0;
+    const atMetamoraEnd = snap.seg === last && snap.t === 1;
+    const off = snap.offRouteMi * ROAD_FACTOR;
+    const atStart = geo.dir === 'out' ? atWausauEnd : atMetamoraEnd;
+    const atEnd = geo.dir === 'out' ? atMetamoraEnd : atWausauEnd;
+    if (atStart && geo.startExtra > 0) return Math.max(0, geo.startExtra - Math.min(geo.startExtra, off));
+    if (atEnd && geo.endExtra > 0) return geo.total - geo.endExtra + Math.min(geo.endExtra, off);
+    return geo.toTrip(snap.mile);
   }
 
   // Lowers the floor if no plan meets 10%, so the driver still gets a plan, with a warning.
@@ -392,6 +454,7 @@ const ENGINE = (() => {
   function effFromLastTwo(log) {
     if (log.length < 2) return { ok: false, why: 'need two logged points' };
     const a = log[log.length - 2], b = log[log.length - 1];
+    if ((a.dir || 'out') !== (b.dir || 'out')) return { ok: false, why: 'the last two points are from different trip directions' };
     const dMi = b.mile - a.mile, dSoc = a.soc - b.soc;
     if (!(dMi >= 5)) return { ok: false, why: 'last two points are less than 5 mi apart' };
     if (!(dSoc >= 2)) return { ok: false, why: 'SOC did not drop by 2% or more (charged in between?)' };
@@ -404,7 +467,7 @@ const ENGINE = (() => {
     USABLE_KWH, ARRIVAL_FLOOR, TOTAL_MILES, CURVE_KW, CURVE_SOC, DERATE, DERATE_C, EFF_70, SPEED_FACTOR,
     ROUTE, ROUTE_MILES, STOPS, CHECKPOINTS,
     interp, fToC, cToF, haversineMi, buildRouteMiles, snapToRoute, speedFactor, socPerMile,
-    chargeMinutes, optimize, planWithFallback, effFromLastTwo,
+    chargeMinutes, optimize, planWithFallback, effFromLastTwo, PLACES, tripGeometry, tripMileFromSnap,
   };
 })();
 /*ENGINE-END*/
@@ -515,7 +578,7 @@ const OBDPARSE = (() => {
 // ======================= APP (browser only) =======================
 (() => {
   const E = ENGINE, $ = (id) => document.getElementById(id);
-  const VERSION = 'v2.0';
+  const VERSION = 'v2.1';
   const KEY_STATE = 'evtrip.state.v2', KEY_LOG = 'evtrip.log.v1';
   $('ver').textContent = VERSION;
 
@@ -540,12 +603,14 @@ const OBDPARSE = (() => {
     soc: 100, socSrc: 'manual', speed: 70, effMode: 'central', measuredEff70: null,
     packF: 41, packSrc: 'estimate', milesLeftOverride: null, manualMile: 0, gpsMile: null, gpsOff: null,
     working: { madison: true, janesville: true, rochelle_pilot: true, rochelle_tesla: true }, adapter: false,
+    dir: 'out', wAddr: '', wExtra: 0, mAddr: '', mExtra: 0, manualTrip: null, gpsTrip: null,
   };
   let S = { ...defaults, ...safeJSON(localStorage.getItem(KEY_STATE), {}) };
   S.working = { ...defaults.working, ...(S.working || {}) };
   let LOG = safeJSON(localStorage.getItem(KEY_LOG), []);
   if (!Array.isArray(LOG)) LOG = [];
-  S.gpsMile = null; // a fix from a previous session is stale
+  S.gpsMile = null; S.gpsTrip = null; // a fix from a previous session is stale
+  if (S.manualTrip == null) S.manualTrip = S.dir === 'out' ? (S.manualMile || 0) : 0; // v2.0 stored route miles
   if (S.socSrc === 'OBD') { S.socSrc = 'manual (last OBD)'; S.packSrc = 'last OBD'; }
 
   function safeJSON(s, fb) { try { return s ? JSON.parse(s) : fb; } catch { return fb; } }
@@ -556,11 +621,18 @@ const OBDPARSE = (() => {
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function msg(t, cls = '') { const m = $('msg'); m.className = 'muted ' + cls; m.textContent = t; }
 
+  // All positions below are trip miles: 0 at this trip's start address, geo().total at its destination.
+  const geo = () => E.tripGeometry({ dir: S.dir, wausauExtra: S.wExtra, metamoraExtra: S.mExtra });
   function currentMile() {
-    if (S.milesLeftOverride != null) return { mile: Math.max(0, Math.min(E.TOTAL_MILES, E.TOTAL_MILES - S.milesLeftOverride)), src: 'override' };
-    if (S.gpsMile != null) return { mile: S.gpsMile, src: 'GPS' };
-    return { mile: S.manualMile || 0, src: 'manual' };
+    const g = geo();
+    if (S.milesLeftOverride != null) return { mile: Math.max(0, Math.min(g.total, g.total - S.milesLeftOverride)), src: 'override' };
+    if (S.gpsTrip != null) return { mile: Math.min(g.total, S.gpsTrip), src: 'GPS' };
+    return { mile: Math.max(0, Math.min(g.total, S.manualTrip || 0)), src: 'manual' };
   }
+  const STOP_ADDR = { madison: '4198 Nakoosa Trl, Madison, WI', janesville: '2081 Morse St, Janesville, WI',
+    rochelle_pilot: '1201 E IL-38, Rochelle, IL', rochelle_tesla: '330 S 7th St, Rochelle, IL' };
+  const endAddr = (which) => (which === 'Wausau' ? S.wAddr : S.mAddr) || `${which}, ${which === 'Wausau' ? 'WI' : 'IL'}`;
+  const mapsTo = (dest) => `https://maps.apple.com/?daddr=${encodeURIComponent(dest)}&dirflg=d`;
   function eff70() {
     if (S.effMode === 'measured' && S.measuredEff70) return S.measuredEff70;
     return E.EFF_70[S.effMode] || E.EFF_70.central;
@@ -576,7 +648,11 @@ const OBDPARSE = (() => {
     $('sMileSrc').textContent = src;
     $('sSoc').textContent = Number.isFinite(soc) ? soc.toFixed(0) + '%' : '—';
     $('sSocSrc').textContent = S.socSrc;
-    $('sLeft').textContent = Math.max(0, E.TOTAL_MILES - mile).toFixed(0);
+    const g = geo();
+    $('sLeft').textContent = Math.max(0, g.total - mile).toFixed(0);
+    $('title').textContent = `EV Trip: ${g.from} → ${g.to}`;
+    $('dirOut').classList.toggle('on', g.dir === 'out');
+    $('dirBack').classList.toggle('on', g.dir === 'back');
     $('packSrc').textContent = `(${S.packSrc})`;
     const effTxt = S.measuredEff70 ? `Measured: ${S.measuredEff70.toFixed(2)} mi/kWh scaled to 70 mph.` : 'Measured: none yet (log two points while driving).';
     $('effInfo').textContent = `Using ${eff70().toFixed(2)} mi/kWh @70 → ${(eff70() * E.speedFactor(S.speed)).toFixed(2)} at ${S.speed} mph. ${effTxt}`;
@@ -584,37 +660,46 @@ const OBDPARSE = (() => {
     if (!Number.isFinite(soc)) { $('plan').innerHTML = '<div class="warn">Enter SOC.</div>'; return; }
     const enabled = {};
     for (const s of E.STOPS) enabled[s.id] = stopUsable(s.id);
-    const args = { mile, soc, packC: E.fToC(Number(S.packF)), eff70: eff70(), speed: Number(S.speed), enabled };
+    const args = { mile, soc, packC: E.fToC(Number(S.packF)), eff70: eff70(), speed: Number(S.speed), enabled, total: g.total, stops: g.stops };
     const r = E.planWithFallback(args);
     lastPlan = r;
     $('planTime').textContent = 'updated ' + fmtClock(new Date());
-    $('plan').innerHTML = renderPlan(r, mile, soc);
+    $('plan').innerHTML = renderPlan(r, mile, soc, g);
+    $('navRow').innerHTML = renderNav(r, mile, g);
     $('speeds').innerHTML = renderSpeeds(args);
-    $('checkpoints').innerHTML = renderCheckpoints(mile, soc, r.spm);
+    $('checkpoints').innerHTML = renderCheckpoints(mile, soc, r.spm, g);
   }
 
-  function renderPlan(r, mile, soc) {
-    if (mile >= E.TOTAL_MILES - 0.5) return '<div class="good">Arrived at Metamora.</div>';
-    if (!r.feasible) return `<div class="bad">No plan reaches Metamora from ${soc}% at mile ${mile.toFixed(0)} with the chargers marked working. Charge at the nearest charger.</div>`;
+  function renderPlan(r, mile, soc, g) {
+    if (mile >= g.total - 0.5) return `<div class="good">Arrived at ${g.to}.</div>`;
+    if (!r.feasible) return `<div class="bad">No plan reaches ${g.to} from ${soc}% at mile ${mile.toFixed(0)} with the chargers marked working. Charge at the nearest charger.</div>`;
     const b = r.best;
     let h = '';
     if (r.floor < E.ARRIVAL_FLOOR) h += `<div class="bad">Can't keep a 10% floor. This plan arrives with only ${r.floor}%. Slow down or charge sooner.</div>`;
     if (!b.legs.length) h += '<div class="good">No charging needed.</div>';
     for (const L of b.legs) {
       const tag = L.stop.unverified ? '<span class="tag">UNVERIFIED</span>' : '';
-      const here = Math.abs(L.stop.mile - mile) < 0.5 ? ' (here)' : ` (mile ${L.stop.mile}, ${(L.stop.mile - mile).toFixed(0)} mi ahead)`;
+      const here = Math.abs(L.stop.mile - mile) < 0.5 ? ' (here)' : ` (mile ${L.stop.mile.toFixed(0)}, ${(L.stop.mile - mile).toFixed(0)} mi ahead)`;
       h += `<div class="stop"><b>${esc(L.stop.name)}</b>${tag}<span class="muted">${here}</span><br>
         Arrive <b>${L.arriveSoc.toFixed(0)}%</b> → charge to <b>${L.targetSoc}%</b>
         · ${fmtMin(L.chargeMin)} charging + ${L.overheadMin} min stop · ${L.kwh.toFixed(1)} kWh</div>`;
     }
     const eta = new Date(Date.now() + r.totalMin * 60000);
-    h += `<div>Arrive Metamora with <b>${b.arriveSoc.toFixed(0)}%</b>.</div>
+    h += `<div>Arrive ${g.to} with <b>${b.arriveSoc.toFixed(0)}%</b>.</div>
       <div>Stops ${fmtMin(b.stopMin)} + driving ${fmtMin(r.driveMin)} = <b>${fmtMin(r.totalMin)}</b> · ETA ${fmtClock(eta)}</div>`;
     const alts = r.plans.slice(1, 3).map((p) => {
       const names = p.legs.map((L) => `${L.stop.name.split(' ')[0]} →${L.targetSoc}%`).join(', ') || 'no stop';
       return `<li>${esc(names)}: +${fmtMin(p.stopMin - b.stopMin)}</li>`;
     }).join('');
     if (alts) h += `<div class="muted" style="margin-top:6px">Alternatives:<ul style="margin:4px 0">${alts}</ul></div>`;
+    return h;
+  }
+
+  function renderNav(r, mile, g) {
+    const L = r.feasible && r.best.legs.find((x) => x.stop.mile >= mile - 0.5);
+    let h = '';
+    if (L) h += `<a class="btnlink" href="${mapsTo(STOP_ADDR[L.stop.id])}" target="_blank" rel="noopener">Navigate to ${esc(L.stop.name.split(' (')[0])}</a>`;
+    h += `<a class="btnlink" href="${mapsTo(endAddr(g.to))}" target="_blank" rel="noopener">Navigate to ${g.to === 'Wausau' ? (S.wAddr ? 'your Wausau address' : 'Wausau') : (S.mAddr ? 'your Metamora address' : 'Metamora')}</a>`;
     return h;
   }
 
@@ -631,14 +716,16 @@ const OBDPARSE = (() => {
     return h + '</table>';
   }
 
-  function renderCheckpoints(mile, soc, spm) {
-    let h = '';
-    for (const c of E.CHECKPOINTS) {
-      if (c.mile <= mile) { h += `<div class="muted">${c.name} (mile ${c.mile}): passed</div>`; continue; }
-      h += `<div>${c.name} (mile ${c.mile}): expect about <b>${(soc - (c.mile - mile) * spm).toFixed(0)}%</b> before any stop</div>`;
+  function renderCheckpoints(mile, soc, spm, g) {
+    // Show the next places ahead with the SOC expected there if you don't stop first.
+    const ahead = g.places.filter((c) => c.mile > mile + 0.5);
+    let h = ahead.length ? '' : '<div class="muted">No checkpoints left.</div>';
+    for (const c of ahead.slice(0, 4)) {
+      h += `<div>${c.name} (mile ${c.mile.toFixed(0)}): expect about <b>${(soc - (c.mile - mile) * spm).toFixed(0)}%</b> before any stop</div>`;
     }
-    const jv = 170, port = 105;
-    h += `<div class="muted">To reach Janesville with ${E.ARRIVAL_FLOOR}% left you need ${(E.ARRIVAL_FLOOR + (jv - port) * spm).toFixed(0)}% at Portage.</div>`;
+    const jv = g.places.find((c) => c.name === 'Janesville'), port = g.places.find((c) => c.name === 'Portage');
+    if (g.dir === 'out' && mile < port.mile)
+      h += `<div class="muted">To reach Janesville with ${E.ARRIVAL_FLOOR}% left you need ${(E.ARRIVAL_FLOOR + (jv.mile - port.mile) * spm).toFixed(0)}% at Portage.</div>`;
     return h;
   }
 
@@ -656,7 +743,7 @@ const OBDPARSE = (() => {
     for (let i = LOG.length - 1; i >= 0; i--) {
       const p = LOG[i], e = segEff(i);
       if (e) { mi += p.mile - LOG[i - 1].mile; kwh += ((LOG[i - 1].soc - p.soc) / 100) * E.USABLE_KWH; }
-      const ev = p.event === 'arrive' ? `Arrived ${esc(p.stop || '')}` : p.event === 'depart' ? `Left ${esc(p.stop || '')}` : 'Point';
+      const ev = (p.dir === 'back' ? '↩ ' : '') + (p.event === 'arrive' ? `Arrived ${esc(p.stop || '')}` : p.event === 'depart' ? `Left ${esc(p.stop || '')}` : 'Point');
       h += `<tr><td>${fmtClock(new Date(p.t))}</td><td>${p.mile.toFixed(1)}</td><td>${p.soc}%</td><td>${ev}<div class="muted">${esc(p.src)}</div></td><td>${e ? e.toFixed(2) : ''}</td></tr>`;
     }
     t.innerHTML = h;
@@ -668,7 +755,7 @@ const OBDPARSE = (() => {
     const soc = Number(S.soc);
     if (!Number.isFinite(soc)) { msg('Enter SOC first.', 'warn'); return null; }
     const { mile, src } = currentMile();
-    const p = { t: new Date().toISOString(), mile: Math.round(mile * 10) / 10, soc, event, src,
+    const p = { t: new Date().toISOString(), mile: Math.round(mile * 10) / 10, soc, event, src, dir: S.dir,
       lat: lastFix ? lastFix.lat : null, lon: lastFix ? lastFix.lon : null, packF: Number(S.packF), speedSet: Number(S.speed), ...extra };
     LOG.push(p);
     saveLog();
@@ -676,12 +763,12 @@ const OBDPARSE = (() => {
   }
 
   function exportCSV() {
-    const cols = ['time_iso', 'mile', 'soc_pct', 'event', 'stop', 'mile_source', 'lat', 'lon', 'pack_f', 'speed_setting_mph', 'seg_mi_per_kwh'];
+    const cols = ['time_iso', 'direction', 'trip_mile', 'soc_pct', 'event', 'stop', 'mile_source', 'lat', 'lon', 'pack_f', 'speed_setting_mph', 'seg_mi_per_kwh'];
     const q = (v) => { if (v == null) return ''; const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const lines = [cols.join(',')];
     LOG.forEach((p, i) => {
       const e = segEff(i);
-      lines.push([p.t, p.mile, p.soc, p.event, p.stop, p.src, p.lat, p.lon, p.packF, p.speedSet, e ? e.toFixed(3) : ''].map(q).join(','));
+      lines.push([p.t, p.dir === 'back' ? 'return' : 'outbound', p.mile, p.soc, p.event, p.stop, p.src, p.lat, p.lon, p.packF, p.speedSet, e ? e.toFixed(3) : ''].map(q).join(','));
     });
     const blob = new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv' });
     const a = document.createElement('a');
@@ -702,7 +789,7 @@ const OBDPARSE = (() => {
 
   function nearestStop(mile) {
     let best = null;
-    for (const s of E.STOPS) if (!best || Math.abs(s.mile - mile) < Math.abs(best.mile - mile)) best = s;
+    for (const s of geo().stops) if (!best || Math.abs(s.mile - mile) < Math.abs(best.mile - mile)) best = s;
     return best;
   }
   function chargerForQuick() {
@@ -737,13 +824,21 @@ const OBDPARSE = (() => {
     lastFix = { lat, lon, accuracy, speedMph: speed != null ? speed * 2.23694 : null, t: pos.timestamp };
     if (accuracy > 1500) { $('sGps').textContent = `weak fix ±${Math.round(accuracy)} m, ignored`; return; }
     const snap = E.snapToRoute(lat, lon);
+    const g = geo();
     S.gpsOff = snap.offRouteMi;
-    if (snap.offRouteMi > 10) {
+    // Past either end of the route you may be driving to/from your own address: allow that far off route.
+    const last = E.ROUTE.length - 2;
+    const atEnd = (snap.seg === 0 && snap.t === 0) ? 'Wausau' : (snap.seg === last && snap.t === 1) ? 'Metamora' : null;
+    const endExtra = atEnd === 'Wausau' ? Number(S.wExtra) || 0 : atEnd === 'Metamora' ? Number(S.mExtra) || 0 : 0;
+    if (snap.offRouteMi > Math.max(10, endExtra + 3)) {
       $('sGps').innerHTML = `<span class="bad">${snap.offRouteMi.toFixed(0)} mi off route, mile not updated</span>`;
       return;
     }
     S.gpsMile = snap.mile;
-    $('sGps').innerHTML = snap.offRouteMi > 2 ? `<span class="warn">${snap.offRouteMi.toFixed(1)} mi off route</span>` : `GPS ±${Math.round(accuracy)} m`;
+    S.gpsTrip = E.tripMileFromSnap(snap, g);
+    const nearOwnEnd = atEnd && endExtra > 0;
+    $('sGps').innerHTML = snap.offRouteMi > 2 && !nearOwnEnd ? `<span class="warn">${snap.offRouteMi.toFixed(1)} mi off route</span>`
+      : nearOwnEnd && snap.offRouteMi > 0.5 ? `near ${atEnd} end (estimated)` : `GPS ±${Math.round(accuracy)} m`;
     saveState();
     replan();
     updateObdSpeedRow();
@@ -1000,6 +1095,28 @@ const OBDPARSE = (() => {
   }
 
   // ---------- wiring ----------
+  $('inWAddr').value = S.wAddr || ''; $('inMAddr').value = S.mAddr || '';
+  $('inWExtra').value = S.wExtra || ''; $('inMExtra').value = S.mExtra || '';
+  // Route end points, so Maps measures the distance between your address and where the app's route starts/ends.
+  function updateMilesLinks() {
+    const w = E.ROUTE[0], m = E.ROUTE[E.ROUTE.length - 1];
+    $('lnkWMiles').href = `https://maps.apple.com/?saddr=${encodeURIComponent(S.wAddr || 'Wausau, WI')}&daddr=${w[0]},${w[1]}&dirflg=d`;
+    $('lnkMMiles').href = `https://maps.apple.com/?saddr=${m[0]},${m[1]}&daddr=${encodeURIComponent(S.mAddr || 'Metamora, IL')}&dirflg=d`;
+  }
+  updateMilesLinks();
+  for (const [id, key] of [['inWAddr', 'wAddr'], ['inMAddr', 'mAddr']])
+    $(id).addEventListener('input', (e) => { S[key] = e.target.value.trim(); saveState(); updateMilesLinks(); replan(); });
+  for (const [id, key] of [['inWExtra', 'wExtra'], ['inMExtra', 'mExtra']])
+    $(id).addEventListener('input', (e) => { const v = Number(e.target.value); S[key] = Number.isFinite(v) && v > 0 ? v : 0; S.gpsTrip = null; saveState(); replan(); });
+  function setDir(d) {
+    if (S.dir === d) return;
+    S.dir = d; S.manualTrip = 0; S.gpsTrip = null; S.milesLeftOverride = null; $('inLeft').value = '';
+    if (S.socSrc !== 'OBD') { S.soc = 100; S.socSrc = 'manual'; $('inSoc').value = 100; }
+    saveState(); replan();
+    msg(`${geo().from} → ${geo().to}. Position reset to the start${S.socSrc === 'OBD' ? '' : ' and SOC set to 100%. Change it if needed'}.`, 'good');
+  }
+  $('dirOut').addEventListener('click', () => setDir('out'));
+  $('dirBack').addEventListener('click', () => setDir('back'));
   $('inSoc').value = S.soc; $('inSpeed').value = String(S.speed); $('inEffMode').value = S.effMode;
   $('inPackF').value = S.packF; $('inLeft').value = S.milesLeftOverride ?? ''; $('inAdapter').checked = S.adapter;
 
@@ -1013,7 +1130,7 @@ const OBDPARSE = (() => {
   $('inPackF').addEventListener('input', (e) => { const v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v)) { S.packF = v; S.packSrc = 'manual'; saveState(); replan(); } });
   $('inLeft').addEventListener('input', (e) => {
     const v = Number(e.target.value);
-    S.milesLeftOverride = e.target.value === '' || !Number.isFinite(v) ? null : Math.max(0, Math.min(E.TOTAL_MILES, v));
+    S.milesLeftOverride = e.target.value === '' || !Number.isFinite(v) ? null : Math.max(0, Math.min(geo().total, v));
     saveState(); replan();
   });
   $('btnLeftClear').addEventListener('click', () => { S.milesLeftOverride = null; $('inLeft').value = ''; saveState(); replan(); });
@@ -1037,7 +1154,7 @@ const OBDPARSE = (() => {
   });
   $('btnReached').addEventListener('click', () => {
     const s = chargerForQuick();
-    S.manualMile = s.mile; S.gpsMile = null; S.milesLeftOverride = null; $('inLeft').value = '';
+    S.manualTrip = s.mile; S.gpsMile = null; S.gpsTrip = null; S.milesLeftOverride = null; $('inLeft').value = '';
     const p = addLog('arrive', { stop: s.name });
     if (!p) return;
     saveState(); replan(); renderHistory();
