@@ -1,6 +1,6 @@
 // Service worker: works offline on the road, picks up updates when online.
 // Bump CACHE when any shell file changes.
-const CACHE = 'evtrip-v2.0.4';
+const CACHE = 'evtrip-v2.0.5';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

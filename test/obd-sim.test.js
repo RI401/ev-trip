@@ -24,7 +24,7 @@ function carPayload(pid) {
   if (pid === '220100') { const d = new Array(32).fill(0); d[29] = 105; return frames('7BB', [0x62, 1, 0, ...d]); }
   return 'NO DATA';
 }
-function fakeBluetooth({ fail } = {}) {
+function fakeBluetooth({ fail, bluefy } = {}) {
   const calls = [];
   let listener = null, header = '7E4';
   const reply = (txt) => setTimeout(() => {
@@ -48,13 +48,25 @@ function fakeBluetooth({ fail } = {}) {
       return reply(carPayload(cmd));
     },
   };
+  // Bluefy-like Veepeak: service FFF0 reported as "FFF0", separate FFF1 (notify) / FFF2 (write) channels,
+  // only writeValue(), and getCharacteristics() that hangs ('hang') or returns channels without flags ('noprops').
+  const F = (x) => `0000${x}-0000-1000-8000-00805f9b34fb`;
+  const rxCh = { uuid: 'FFF1', properties: { notify: true }, addEventListener: ch.addEventListener, startNotifications: async () => rxCh };
+  const txCh = { uuid: 'FFF2', properties: { write: true }, writeValue: ch.writeValueWithoutResponse };
+  const bareRx = { uuid: 'FFF1', addEventListener: ch.addEventListener, startNotifications: async () => bareRx };
+  const bareTx = { uuid: 'FFF2', writeValue: ch.writeValueWithoutResponse };
+  const fff0 = {
+    uuid: 'FFF0',
+    getCharacteristics: () => (bluefy === 'hang' ? new Promise(() => {}) : Promise.resolve([bareRx, bareTx])),
+    getCharacteristic: async (u) => { calls.push('getCharacteristic:' + u.slice(4, 8)); if (u === F('fff1')) return rxCh; if (u === F('fff2')) return txCh; throw 2; },
+  };
   const device = {
-    name: 'IOS-Vlink',
+    name: bluefy ? 'VEEPEAK' : 'IOS-Vlink',
     addEventListener() {},
     gatt: {
       connected: true,
       connect: async () => ({
-        getPrimaryService: async (u) => { if (u === '0000ffe0-0000-1000-8000-00805f9b34fb') return { uuid: u, getCharacteristics: async () => [ch] }; throw new Error('NotFoundError'); },
+        getPrimaryService: async (u) => { if (bluefy) { if (u === F('fff0')) return fff0; throw 2; } if (u === '0000ffe0-0000-1000-8000-00805f9b34fb') return { uuid: u, getCharacteristics: async () => [ch] }; throw new Error('NotFoundError'); },
       }),
       disconnect() { this.connected = false; },
     },
@@ -152,9 +164,34 @@ async function test(name, fn) {
     w.document.getElementById('btnObd').click();
     await wait(600);
     const raw = w.document.getElementById('obdRaw').textContent;
-    assert.match(raw, /services tried: fff0:/);
-    assert.match(raw, /using service 0000ffe0/);
+    assert.match(raw, /services not on this dongle: fff0:/);
+    assert.match(raw, /using service ffe0 /);
     assert.match(raw, /channels: ffe1\[notify\/write\/writeWithoutResponse\]/);
+    w.close();
+  });
+  await test('Bluefy + Veepeak: channel listing hangs, falls back to FFF1/FFF2 and reads the car', async () => {
+    const f = fakeBluetooth({ bluefy: 'hang' });
+    const w = await load({ bt: f.bt, addLate: true });
+    const $ = (id) => w.document.getElementById(id);
+    $('btnObd').click();
+    await wait(7000);
+    const raw = $('obdRaw').textContent;
+    assert.match(raw, /using service fff0 \(browser calls it FFF0\)/);
+    assert.match(raw, /Failed at "read data channels" \(TimeoutError: no answer after 6 s\)/);
+    assert.ok(f.calls.includes('getCharacteristic:fff1') && f.calls.includes('getCharacteristic:fff2'), f.calls.join(','));
+    assert.match($('obdStatus').textContent, /Dongle connected/, $('obdStatus').textContent);
+    assert.strictEqual($('inSoc').value, '76');
+    w.close();
+  });
+  await test('Bluefy + Veepeak: channels listed without property flags, picked by name', async () => {
+    const f = fakeBluetooth({ bluefy: 'noprops' });
+    const w = await load({ bt: f.bt });
+    const $ = (id) => w.document.getElementById(id);
+    $('btnObd').click();
+    await wait(800);
+    assert.match($('obdRaw').textContent, /channels: fff1\[no flags\] fff2\[no flags\]/);
+    assert.match($('obdStatus').textContent, /Dongle connected/, $('obdStatus').textContent);
+    assert.strictEqual($('inSoc').value, '76');
     w.close();
   });
   await test('no Bluetooth at all: tap explains to use Bluefy', async () => {

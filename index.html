@@ -763,6 +763,26 @@ const OBDPARSE = (() => {
     '6e400001-b5a3-f393-e0a9-e50e24dcca9e', '49535343-fe7d-4ae5-8fa9-9fafd205e455'];
   // Names that common BLE OBD dongles advertise, used only by "Other search".
   const BLE_NAME_PREFIXES = ['OBD', 'obd', 'IOS-Vlink', 'Android-Vlink', 'vLinker', 'VLINK', 'V-LINK', 'Vgate', 'VEEPEAK', 'Veepeak', 'OBDLink', 'ELM', 'KONNWEI', 'Carista', 'BlueDriver'];
+  // Standard receive (notify) and send (write) channels for each service, used when a browser
+  // cannot list them. These are dongle-module conventions, not Hyundai data.
+  const KNOWN_CHARS = {
+    [u16('fff0')]: { rx: u16('fff1'), tx: u16('fff2') },
+    [u16('ffe0')]: { rx: u16('ffe1'), tx: u16('ffe1') },
+    [u16('18f0')]: { rx: u16('2af0'), tx: u16('2af1') },
+    'e7810a71-73ae-499d-8c15-faa9aef0c3f2': { rx: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f', tx: 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f' },
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e': { rx: '6e400003-b5a3-f393-e0a9-e50e24dcca9e', tx: '6e400002-b5a3-f393-e0a9-e50e24dcca9e' },
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455': { rx: '49535343-1e4d-4bd9-ba61-23c647249616', tx: '49535343-8841-43f4-a8d4-ecbe34729bb3' },
+  };
+  // Browsers report UUIDs differently (Bluefy says "FFF0"); compare and print them in one form.
+  function normUuid(u) {
+    const s = String(u).toLowerCase();
+    return /^[0-9a-f]{4}$/.test(s) ? u16(s) : /^[0-9a-f]{8}$/.test(s) ? `${s}-0000-1000-8000-00805f9b34fb` : s;
+  }
+  const sameUuid = (a, b) => normUuid(a) === normUuid(b);
+  const short = (u) => { const n = normUuid(u); return n.endsWith('-0000-1000-8000-00805f9b34fb') ? n.slice(4, 8) : n.slice(0, 8); };
+  const hasProp = (c, k) => !!(c && c.properties && c.properties[k]);
+  const propList = (c) => ['notify', 'indicate', 'write', 'writeWithoutResponse', 'read'].filter((k) => hasProp(c, k)).join('/') || 'no flags';
+
   // Turns whatever a browser rejected with (Error, DOMException, number, string) into readable text.
   function errText(e) {
     if (e == null) return 'unknown error';
@@ -781,9 +801,12 @@ const OBDPARSE = (() => {
     // OBD service or a common OBD dongle name (some iPhone BLE browsers list nothing for 'all').
     async connect(mode = 'all') {
       // Each step is tagged so an error says where it failed (some browsers reject with a bare number).
-      const step = async (name, fn) => {
+      // Each step also has a time limit, so a browser that never answers shows an error instead of silence.
+      const step = async (name, fn, ms = 10000) => {
         this.onRaw('step: ' + name);
-        try { return await fn(); } catch (e) { throw tagError(e, name); }
+        let to;
+        const limit = new Promise((_, rej) => { to = setTimeout(() => rej(Object.assign(new Error('no answer after ' + ms / 1000 + ' s'), { name: 'TimeoutError' })), ms); });
+        try { return await Promise.race([fn(), limit]); } catch (e) { throw tagError(e, name); } finally { clearTimeout(to); }
       };
       const opts = mode === 'all'
         ? { acceptAllDevices: true, optionalServices: BLE_SERVICES }
@@ -792,20 +815,39 @@ const OBDPARSE = (() => {
       this.onStatus && this.onStatus(`Picked "${this.device.name || 'unnamed device'}". Connecting…`);
       this.device.addEventListener('gattserverdisconnected', () => this.onDisconnect && this.onDisconnect());
       const server = await step('connect to dongle', () => this.device.gatt.connect());
-      let svc = null;
+      let svc = null, svcId = null;
       const tried = [];
       for (const u of BLE_SERVICES) {
-        try { svc = await server.getPrimaryService(u); break; }
-        catch (e) { tried.push(u.slice(4, 8) + ':' + errText(e)); }
+        try { svc = await server.getPrimaryService(u); svcId = u; break; }
+        catch (e) { tried.push(short(u) + ':' + errText(e)); }
       }
-      this.onRaw('services tried: ' + tried.join(', '));
+      if (tried.length) this.onRaw('services not on this dongle: ' + tried.join(', '));
       if (!svc) throw new Error(`Connected to "${this.device.name || 'device'}", but it has none of the OBD data services this app knows. It may be the wrong device in the list, or a dongle model this app does not support yet.`);
-      this.onRaw('using service ' + svc.uuid);
+      this.onRaw(`using service ${short(svcId)} (browser calls it ${svc.uuid})`);
       this.onStatus && this.onStatus('Connected. Setting up the dongle…');
-      const chars = await step('read data channels', () => svc.getCharacteristics());
-      this.onRaw('channels: ' + chars.map((c) => `${c.uuid.slice(4, 8)}[${['notify', 'indicate', 'write', 'writeWithoutResponse', 'read'].filter((k) => c.properties[k]).join('/')}]`).join(' '));
-      this.rx = chars.find((c) => c.properties.notify || c.properties.indicate);
-      this.tx = chars.find((c) => c.properties.writeWithoutResponse || c.properties.write);
+
+      // First ask for the dongle's channel list. Some iPhone BLE browsers hang or fail on that call,
+      // so fall back to asking for the channels this kind of service normally uses, by name.
+      let chars = null;
+      try {
+        chars = await step('read data channels', () => svc.getCharacteristics(), 6000);
+        this.onRaw('channels: ' + chars.map((c) => `${short(c.uuid)}[${propList(c)}]`).join(' '));
+      } catch (e) {
+        this.onRaw(e.message + ' Trying the standard channel names instead.');
+      }
+      const known = KNOWN_CHARS[svcId] || {};
+      if (chars && chars.length) {
+        this.rx = chars.find((c) => hasProp(c, 'notify') || hasProp(c, 'indicate'));
+        this.tx = chars.find((c) => hasProp(c, 'writeWithoutResponse') || hasProp(c, 'write'));
+        // Browser gave channels but no property flags: pick by the standard names.
+        if (!this.rx && known.rx) this.rx = chars.find((c) => sameUuid(c.uuid, known.rx));
+        if (!this.tx && known.tx) this.tx = chars.find((c) => sameUuid(c.uuid, known.tx));
+      }
+      if ((!this.rx || !this.tx) && known.rx) {
+        if (!this.rx) this.rx = await step(`open receive channel ${short(known.rx)}`, () => svc.getCharacteristic(known.rx), 6000);
+        if (!this.tx) this.tx = await step(`open send channel ${short(known.tx)}`, () => svc.getCharacteristic(known.tx), 6000);
+        this.onRaw(`channels by name: receive ${short(known.rx)} [${propList(this.rx)}], send ${short(known.tx)} [${propList(this.tx)}]`);
+      }
       if (!this.rx || !this.tx) throw new Error('The dongle has no usable send/receive channel on this service.');
       this.rx.addEventListener('characteristicvaluechanged', (e) => {
         this.buf += new TextDecoder().decode(e.target.value);
@@ -824,7 +866,7 @@ const OBDPARSE = (() => {
         const bytes = new TextEncoder().encode(cmd + '\r');
         for (let i = 0; i < bytes.length; i += 20) {
           const chunk = bytes.slice(i, i + 20);
-          if (this.tx.properties.writeWithoutResponse) await this.tx.writeValueWithoutResponse(chunk);
+          if (hasProp(this.tx, 'writeWithoutResponse') && typeof this.tx.writeValueWithoutResponse === 'function') await this.tx.writeValueWithoutResponse(chunk);
           else await this.tx.writeValue(chunk);
         }
         await done;
@@ -844,7 +886,9 @@ const OBDPARSE = (() => {
   function obdRaw(t) {
     rawLines.push(`[${new Date().toLocaleTimeString()}] ${t}`);
     while (rawLines.length > 80) rawLines.shift();
-    $('obdRaw').textContent = rawLines.join('\n');
+    const box = $('obdRaw');
+    box.textContent = rawLines.join('\n');
+    box.scrollTop = box.scrollHeight; // always show the newest line
   }
   // Status shown inside the OBD tab, in plain words, so problems are visible where the button is.
   function obdStatus(text, cls = '') { $('obdStatus').className = cls; $('obdStatus').textContent = text; obdRaw(text); }
