@@ -951,8 +951,8 @@ const OBDPARSE = (() => {
 
   const hasBt = 'bluetooth' in navigator;
   $('obdSupport').innerHTML = hasBt
-    ? 'Web Bluetooth is available. Plug in the ELM327 BLE dongle and switch the car on. Classic-Bluetooth (non-BLE) dongles will not show up.'
-    : '<span class="warn">This browser has no Web Bluetooth. Use Chrome on Android. iPhone browsers and Firefox do not support it.</span>';
+    ? 'Web Bluetooth is available. Plug in the BLE dongle and switch the car on. Fully close Car Scanner or any other OBD app first: the dongle accepts only one connection at a time.'
+    : '<span class="warn">This browser has no Web Bluetooth. On iPhone, install the free <b>Bluefy – Web BLE Browser</b> app and open this page in it. On Android, use Chrome. Wi-Fi dongles cannot work from a web page.</span>';
   $('btnObd').disabled = !hasBt;
   $('btnObd').addEventListener('click', obdConnect);
   $('btnObdStop').addEventListener('click', obdStop);
